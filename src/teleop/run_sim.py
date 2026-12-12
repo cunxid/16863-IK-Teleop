@@ -38,8 +38,8 @@ def main() -> None:
     parser.add_argument("--robot-spec", choices=sorted(SPECS), default="k1",
                         help="which robot model to load")
     parser.add_argument("--scale", type=float, default=1.0,
-                        help="pico mode: meters of hand motion per meter of controller motion")
-    parser.add_argument("--port", type=int, default=8443, help="pico mode: HTTPS/WSS port")
+                        help="pico/webcam modes: meters of target motion per meter of hand motion")
+    parser.add_argument("--port", type=int, default=8443, help="pico/webcam modes: HTTPS/WSS port")
     parser.add_argument("--headless", action="store_true",
                         help="no window; run --duration seconds and report tracking error")
     parser.add_argument("--duration", type=float, default=10.0, help="headless run length [s]")

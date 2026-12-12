@@ -15,6 +15,10 @@ MUJOCO_LOG.TXT
 assets/booster_k1/
 assets/booster_t1/
 
+# Arm-kinematics JSON measured from those models by `uv run export-chain`
+# (derived from the downloads above, so it is not committed either)
+web/chains/
+
 # TLS certificates generated at runtime for the WebXR bridge
 .certs/
 

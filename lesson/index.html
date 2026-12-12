@@ -133,6 +133,7 @@ tested on its own.</p>
   <li><a href="#s8">VR: WebXR, coordinate frames, and the clutch</a></li>
   <li><a href="#s9">Connecting a real robot: test-in-real and safety</a></li>
   <li><a href="#s10">Exercises and further reading</a></li>
+  <li><a href="#s11">Interactive playgrounds: the whole system again, in your browser</a></li>
 </ol>
 </nav>
 
@@ -162,9 +163,13 @@ updating the lesson and the check fails</strong> (the rule is in AGENTS.md).</p>
 <tr><td><code class="file">src/teleop/booster.py</code></td><td>The real Booster driver (K1 + T1): robot balances itself, we drive the arms</td><td><a href="#s9">§9</a></td></tr>
 <tr><td><code class="file">src/teleop/tools/check_lesson.py</code></td><td>The checker that keeps code and lesson in sync</td><td><a href="#s0">§0</a></td></tr>
 <tr><td><code class="file">src/teleop/tools/render_videos.py</code></td><td>Render demo MP4s offscreen (no display needed)</td><td><a href="#s6">§6</a></td></tr>
+<tr><td><code class="file">src/teleop/sources/webcam.py</code></td><td>Webcam source: the Pico bridge with a hand-tracking page (pinch = grip)</td><td><a href="#s11">§11</a></td></tr>
+<tr><td><code class="file">src/teleop/tools/export_chain.py</code></td><td>Measure the arm kinematics into web/chains/*.json (self-checked vs MuJoCo)</td><td><a href="#s11">§11</a></td></tr>
+<tr><td><code class="file">src/teleop/tools/serve_web.py</code></td><td>Local static server for the playgrounds and this lesson</td><td><a href="#s11">§11</a></td></tr>
+<tr><td><code class="file">web/</code> (5 pages + 7 js modules)</td><td>Interactive playgrounds: FK, differential IK, the measured arm, webcam teleop</td><td><a href="#s11">§11</a></td></tr>
 </table>
 
-<p>There is also <code>tests/</code> (47 windowless unit tests) and three
+<p>There is also <code>tests/</code> (headless unit tests, no viewer) and three
 <code>__init__.py</code> files with no teaching content.
 <code class="file">src/teleop/tools/check_lesson.py</code> itself is ~60 lines:
 it enumerates the files above and fails unless each path string appears in this
@@ -1059,12 +1064,130 @@ suddenly loses power?)</div>
     inequality constraints) — after §5, their docs will read easily.</li>
 </ul>
 
+<!-- ================================================================ s11 -->
+<h2 id="s11">§11 Interactive playgrounds: the whole system again, in your browser</h2>
+
+<p>Everything this lesson builds also exists as four <strong>interactive web
+pages</strong> in <code class="file">web/</code> — play with each idea before
+(or after) reading its section, no robot and no Python required. And the last
+page closes the loop in the most literal way: <strong>your webcam tracks your
+two hands and teleoperates the robot</strong> — first a robot drawn in the
+page, then, over the same WebSocket protocol as the VR headset, the actual
+MuJoCo simulator.</p>
+
+<pre><code>uv run serve-web          # → open http://localhost:8000/web/  (this lesson is at /lesson/)
+uv run export-chain       # once, after setup-assets: measure the arms into web/chains/*.json</code></pre>
+
+<table>
+<tr><th>Page</th><th>You interact with…</th><th>Pairs with</th></tr>
+<tr><td><code class="file">web/index.html</code></td><td>the hub: what each page teaches, in build order</td><td>—</td></tr>
+<tr><td><code class="file">web/01-forward-kinematics.html</code></td><td>joint-angle sliders on a planar arm: cumulative angles, the workspace annulus, redundancy (pin a ghost, reach its hand a second way)</td><td><a href="#s3">§3</a></td></tr>
+<tr><td><code class="file">web/02-differential-ik.html</code></td><td>a draggable target chased by damped least squares, with the error vector, the jacobian columns and dq drawn live — plus preset buttons that reproduce both §5 pitfalls (λ→0 at a singularity, gain·dt ≥ 2 divergence)</td><td><a href="#s5">§5</a></td></tr>
+<tr><td><code class="file">web/03-arm-3d.html</code></td><td>the Booster K1/T1's measured 4-DoF arms in 3D: drag the red/green cubes, watch joint-limit bars, flip the "also track orientation" switch and see the DoF budget bite</td><td><a href="#s5">§5</a>–<a href="#s6">§6</a></td></tr>
+<tr><td><code class="file">web/04-webcam-teleop.html</code></td><td>your own hands: MediaPipe tracking, pinch = grip button, One-Euro filtering, and a "drive the simulator" switch</td><td><a href="#s8">§8</a></td></tr>
+</table>
+
+<h3>§11.1 The mirror principle: the JavaScript is the Python</h3>
+
+<p>These pages are not animations of the ideas — they run <em>the same
+algorithms with the same numbers</em>, in small modules written to be read
+side by side with their Python originals
+(<code class="file">web/style.css</code> keeps the pages looking like one
+book; everything below is logic):</p>
+
+<table>
+<tr><th>Browser module</th><th>Mirrors</th><th>Shared content</th></tr>
+<tr><td><code class="file">web/js/quat.js</code></td><td><code>src/teleop/quat.py</code></td><td>wxyz quaternions: mul, conj, rotate, from-axis-angle, error_world</td></tr>
+<tr><td><code class="file">web/js/chain.js</code></td><td>MuJoCo's FK + <code>mj_jac</code></td><td>frameⱼ = frameⱼ₋₁·offset·R(axis,qⱼ); jacobian column = axis × (palm − anchor)</td></tr>
+<tr><td><code class="file">web/js/ik3d.js</code></td><td><code>src/teleop/ik.py</code></td><td>twist → DLS → nullspace posture → speed cap, same defaults (gain 12, λ 0.05, cap 4 rad/s)</td></tr>
+<tr><td><code class="file">web/js/mapping.js</code></td><td><code>src/teleop/mapping.py</code></td><td>the XR→MuJoCo axis shuffle and the translation-only clutch</td></tr>
+<tr><td><code class="file">web/js/filters.js</code></td><td>(new concept)</td><td>the One-Euro filter: jitter vs lag, resolved by a speed-adaptive cutoff</td></tr>
+<tr><td><code class="file">web/js/hands.js</code></td><td>the WebXR page's job</td><td>camera frames → wrist "controllers": MediaPipe landmarks, depth from apparent hand size, pinch with hysteresis</td></tr>
+<tr><td><code class="file">web/js/robotview.js</code></td><td>the MuJoCo viewer's job</td><td>draws the measured chain (three.js, vendored in <code>web/vendor/</code>), drag-able target cubes, orbit camera</td></tr>
+</table>
+
+<p>So when page 2 thrashes at <code>gain·dt ≥ 2</code>, that is not a
+simulation of the §5 pitfall — it <em>is</em> the §5 pitfall, the same one
+<code>run_real.py</code>'s <code>--rate</code> gate refuses to stream to a
+robot.</p>
+
+<h3>§11.2 Measured geometry, never retyped:
+<code class="file">src/teleop/tools/export_chain.py</code></h3>
+
+<p>Pages 3 and 4 need the robot's true geometry. Numbers typed by hand drift;
+so <code>uv run export-chain</code> loads the actual MuJoCo model, zeroes the
+arm joints, and <em>measures</em> each arm as a serial chain of joint frames —
+fixed offset, rotation axis, limits, home angle — into
+<code>web/chains/k1.json</code> and <code>t1.json</code> (gitignored, like the
+vendor models they derive from). Before writing, it runs its own FK over the
+JSON at random in-limit poses and compares against MuJoCo:
+the export only succeeds below 10⁻⁹ m disagreement (in practice ~10⁻¹⁵ —
+machine precision; <code>tests/test_export_chain.py</code> keeps it that way).
+The browser-side twin of that reference FK is
+<code>web/js/chain.js</code>.</p>
+
+<h3>§11.3 The capstone: webcam teleoperation
+(<code class="file">src/teleop/sources/webcam.py</code>)</h3>
+
+<p>The webcam page works standalone — hand in, in-page robot out. But its real
+lesson is the bridge: <code>uv run test-in-sim --source webcam</code> starts
+<code>WebcamSource</code>, which <strong>inherits the entire HTTPS/WebSocket
+server, certificate, watchdog and clutch from the Pico source</strong> and
+changes exactly two things: the page it serves (the hand-tracking page, plus
+the <code>web/</code> files it imports) and the printed instructions. The
+browser sends the same <code>{pos, quat_xyzw, grip, trigger}</code> JSON as
+the headset, with the <em>pinch gesture</em> (thumb tip on index tip, with
+hysteresis so it doesn't flicker) standing in for the grip button. By the
+time Python sees a message, a webcam wrist and a VR controller are
+indistinguishable — that is the <code>TargetSource</code> interface doing its
+job.</p>
+
+<p>Honest engineering the page makes visible: a single camera cannot measure
+<strong>depth</strong>, so <code>web/js/hands.js</code> estimates it from
+apparent hand size (span shrinks ∝ 1/distance) — coarse, but the clutch only
+consumes <em>deltas</em>, so it works; raw landmarks <strong>jitter</strong>,
+so a One-Euro filter smooths them (toggle it off and watch the target buzz);
+tracking <strong>drops</strong>, so the §8 watchdog freezes the targets after
+0.5 s of silence.</p>
+
+<p>The page uses the browser's <em>default</em> camera, on purpose — camera
+management is the browser's job, not the lesson's. If a machine has several
+cameras (or a depth camera whose infrared/depth streams enumerate alongside
+its color sensor and render gray), the student picks the right one in the
+browser's own site settings — in Chrome, the camera icon in the address bar —
+and reloads.</p>
+
+<div class="box note"><span class="tag">Safety</span> A pinch detected by a
+camera is <em>not</em> a hardware-grade deadman — one misdetection and the
+"button" is pressed without your consent. <code>test-in-real</code> therefore
+accepts <code>--source webcam</code> only with <code>--robot dryrun</code>:
+the §9 argparse gate now reads "only pico, with its physical grip button, may
+drive real motors". The webcam path earns sim privileges, not hardware
+privileges.</div>
+
+<div class="box try"><span class="tag">Try it</span> Run
+<code>uv run test-in-sim --source webcam</code>, open the printed
+<code>https://…:8443</code> URL on the same machine, start the camera, pinch —
+and watch both robots (the in-page preview and the MuJoCo viewer) follow the
+same hand. Then cover the camera mid-motion: both freeze, for the same §8
+reason. One protocol, two renderers, zero special cases.</div>
+
+<p>Two tiny tools round it off:
+<code class="file">src/teleop/tools/serve_web.py</code>
+(<code>uv run serve-web</code>) is a ~40-line stdlib static server — needed
+because ES-module imports and <code>fetch()</code> don't work from
+<code>file://</code> URLs, and the camera requires a secure context
+(<code>http://localhost</code> qualifies). And
+<code>tests/test_webcam_bridge.py</code> drives a fake browser through the
+whole bridge: pinch semantics, the watchdog, and that the static server
+refuses to leak anything outside <code>web/</code>.</p>
+
 <footer>
 <p>The ik-teleop lesson · this file is the single code↔teaching mapping required
 by AGENTS.md; every code change must update it, and
 <code>uv run check-lesson</code> enforces that. Code is MIT-licensed; the
 Booster K1 and T1 models are BSD-3-Clause (a LICENSE file ships with each
-download).</p>
+download); three.js (vendored in <code>web/vendor/</code>) is MIT.</p>
 </footer>
 
 </main>

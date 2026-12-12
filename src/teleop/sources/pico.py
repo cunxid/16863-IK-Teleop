@@ -49,6 +49,12 @@ from teleop.sources import TargetFrame, TargetSource
 STALE_AFTER = 0.5  # [s] without data ⇒ hold position (watchdog)
 PAGE = Path(__file__).parent / "webxr" / "index.html"
 CERT_DIR = REPO_ROOT / ".certs"
+CONTENT_TYPES = {  # the only file kinds a bridge will ever serve
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".json": "application/json",
+}
 
 
 @dataclass
@@ -70,9 +76,12 @@ class Snapshot:
 
 
 class PicoSource(TargetSource):
-    def __init__(self, initial: TargetFrame, scale: float = 1.0, port: int = 8443):
+    def __init__(self, initial: TargetFrame, scale: float = 1.0, port: int = 8443,
+                 page: Path = PAGE, static_dir: Path | None = None):
         assert initial.left is not None and initial.right is not None
         self.port = port
+        self.page = page  # the HTML served to the browser (WebcamSource swaps it)
+        self.static_dir = static_dir  # extra files the page may fetch (None = page only)
         self.clutches = {"left": Clutch(initial.left, scale), "right": Clutch(initial.right, scale)}
         self._lock = threading.Lock()
         self._latest: Snapshot | None = None
@@ -97,7 +106,11 @@ class PicoSource(TargetSource):
                 f"Pico bridge failed to start on port {self.port} — is another "
                 f"test-in-sim/test-in-real still running? Try --port <number>."
             ) from self._startup_error
-        print(
+        print(self.instructions())
+
+    def instructions(self) -> str:
+        """The how-to-connect banner (WebcamSource prints its own version)."""
+        return (
             f"\nPico bridge ready. ON THE HEADSET (same Wi-Fi):\n"
             f"  1. open the browser at  https://{lan_ip()}:{self.port}\n"
             f"  2. accept the certificate warning (self-signed, see lesson §8)\n"
@@ -160,13 +173,31 @@ class PicoSource(TargetSource):
             await self._shutdown.wait()
 
     def _on_http(self, connection, request):
-        """Plain HTTPS requests get the WebXR page; /ws continues as WebSocket."""
+        """Plain HTTPS requests get the page (or its files); /ws continues as WebSocket."""
         if request.path == "/ws":
             return None  # None ⇒ proceed with the WebSocket handshake
-        response = connection.respond(HTTPStatus.OK, PAGE.read_text(encoding="utf-8"))
+        try:
+            body, content_type = self._resolve_static(request.path)
+        except (FileNotFoundError, OSError):
+            return connection.respond(HTTPStatus.NOT_FOUND, "404: not part of this bridge\n")
+        response = connection.respond(HTTPStatus.OK, body)
         del response.headers["Content-Type"]
-        response.headers["Content-Type"] = "text/html; charset=utf-8"
+        response.headers["Content-Type"] = content_type
         return response
+
+    def _resolve_static(self, path: str) -> tuple[str, str]:
+        """URL path → (file text, content type). With no static_dir (the Pico
+        bridge) every path is the single page, as before. With one (the webcam
+        bridge serves all of web/: the page imports js modules, chain JSON,
+        CSS), resolve inside that directory only — never follow ``..`` out."""
+        path = path.split("?", 1)[0]
+        if path == "/" or self.static_dir is None:
+            return self.page.read_text(encoding="utf-8"), CONTENT_TYPES[".html"]
+        file = (self.static_dir / path.lstrip("/")).resolve()
+        if not (file.is_relative_to(self.static_dir.resolve()) and file.is_file()
+                and file.suffix in CONTENT_TYPES):
+            raise FileNotFoundError(path)
+        return file.read_text(encoding="utf-8"), CONTENT_TYPES[file.suffix]
 
     async def _on_websocket(self, websocket) -> None:
         if self._active_client is not None:  # one headset drives; reject the rest

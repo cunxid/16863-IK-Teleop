@@ -38,7 +38,8 @@ def main() -> None:
                         help="hardware backend (default: dry-run printer)")
     parser.add_argument("--source", choices=REAL_SOURCES, default="pico",
                         help="where targets come from (default: VR controllers; "
-                             "'mouse' is sim-only — use test-in-sim for that)")
+                             "'mouse' is sim-only — use test-in-sim for that; "
+                             "'webcam' works with --robot dryrun only, see the gate below)")
     parser.add_argument("--robot-spec", choices=sorted(SPECS), default=None,
                         help="kinematic model used as the IK brain (default: match "
                              "--robot, or k1 for dryrun)")
@@ -68,11 +69,15 @@ def main() -> None:
                      f"(omit --robot-spec to match automatically)")
 
     # Safety gates (AGENTS.md invariants), checked before anything moves:
-    # 1. only the pico source has a deadman + watchdog, so it is the only
-    #    source allowed to drive a robot that is not the dry-run printer;
+    # 1. only the pico source has a HARDWARE-grade deadman (a physical grip
+    #    button), so it is the only source allowed to drive a robot that is
+    #    not the dry-run printer. The webcam source does have a deadman + the
+    #    watchdog, but its "button" is a vision-detected pinch — one bad
+    #    detection away from moving when you didn't ask — so it stays gated.
     if args.robot != "dryrun" and args.source != "pico":
-        parser.error(f"--source {args.source} has no deadman/watchdog; a real robot "
-                     f"requires --source pico (rehearse other sources with --robot dryrun)")
+        parser.error(f"--source {args.source} may not drive a real robot: only pico has "
+                     f"a physical deadman button (webcam's pinch is vision-based and can "
+                     f"misread); rehearse other sources with --robot dryrun")
     # 2. the IK integrates with explicit Euler, which is unstable when
     #    gain·dt ≥ 2 — a too-low rate would stream a violent oscillation.
     gain = max(ik.IKSettings().pos_gain, ik.IKSettings().rot_gain)

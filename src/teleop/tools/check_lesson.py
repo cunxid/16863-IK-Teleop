@@ -20,6 +20,9 @@ TRACKED_GLOBS = [
     "src/teleop/sources/webxr/index.html",
     "assets/*.xml",
     "pyproject.toml",
+    "web/*.html",   # the interactive playground pages (lesson §11)
+    "web/*.css",
+    "web/js/*.js",  # their shared modules (mirrors of the Python math)
 ]
 # Plumbing with no teaching content of its own.
 EXEMPT = {

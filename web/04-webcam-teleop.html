@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<!--
+  Playground 4 — webcam hand teleop (pairs with lesson §8 and §11).
+
+  The capstone: your webcam becomes a pair of VR controllers.
+
+      webcam ─▶ MediaPipe hand tracking (in-browser)     [js/hands.js]
+             ─▶ One-Euro filter (jitter vs lag)          [js/filters.js]
+             ─▶ XR→MuJoCo frame conversion + clutch      [js/mapping.js]
+             ─▶ differential IK on the measured chain    [js/ik3d.js + js/chain.js]
+             ─▶ the robot follows                        [js/robotview.js]
+
+  PINCH (thumb + index) = the grip button: targets only move while you pinch.
+  That is the same deadman/clutch idea as the VR source — and the same JSON
+  protocol too: the "Drive the simulator" button streams exactly the messages
+  the Pico page streams, into src/teleop/sources/webcam.py, so the Python side
+  (watchdog, clutch, safety gates) is literally shared code with lesson §8.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>4 · Webcam teleop — ik-teleop playgrounds</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav class="top">
+  <span class="brand">ik-teleop playgrounds</span>
+  <a href="index.html">Hub</a>
+  <a href="01-forward-kinematics.html">1 · Forward kinematics</a>
+  <a href="02-differential-ik.html">2 · Differential IK</a>
+  <a href="03-arm-3d.html">3 · The real arm in 3D</a>
+  <a class="here" href="04-webcam-teleop.html">4 · Webcam teleop</a>
+  <a href="../lesson/index.html">Written lesson ↗</a>
+</nav>
+<main>
+
+<h1>Teleoperate the robot with your bare hands</h1>
+<p class="subtitle">Start the camera, <strong>pinch</strong> (thumb touches
+index finger) to grab a hand, move, open your fingers to let go — the clutch
+freezes the target, you reposition, pinch again. Just like the VR grip
+button, minus the VR.</p>
+
+<div class="panel controls">
+  <button id="startBtn" class="primary">▶ start camera</button>
+  <label>robot
+    <select id="robotSel">
+      <option value="k1">Booster K1</option>
+      <option value="t1">Booster T1</option>
+    </select>
+  </label>
+  <label>motion scale <input id="scale" type="range" min="0.3" max="3" value="1" step="0.1">
+    <span class="value" id="scalev"></span></label>
+  <label><input id="filterOn" type="checkbox" checked> One-Euro filter</label>
+  <label><input id="swapHands" type="checkbox"> swap hands</label>
+  <button id="connectBtn" disabled>🔌 drive the simulator</button>
+</div>
+
+<div class="statusbar">
+  <span class="chip" id="camChip">camera off</span>
+  <span class="chip" id="leftChip">left: —</span>
+  <span class="chip" id="rightChip">right: —</span>
+  <span class="chip" id="bridgeChip">bridge: not connected</span>
+</div>
+
+<div class="split" style="margin-top: 0.8rem;">
+  <div class="camwrap" id="camwrap">
+    <video id="video" playsinline muted></video>
+    <canvas id="overlay"></canvas>
+    <div class="notice" id="camNotice">Camera is off. Click <b>start camera</b>
+      above and allow access — all processing stays in your browser.</div>
+  </div>
+  <div class="viewport" id="viewport">
+    <div class="notice" id="chainNotice" hidden></div>
+  </div>
+</div>
+
+<h2>How your hand becomes a target (and what's honest about it)</h2>
+<ul>
+  <li><strong>Left/right camera motion</strong> is easy: the wrist landmark,
+      back-projected to meters. The view is mirrored, so the robot moves like
+      your reflection.</li>
+  <li><strong>Depth is the hard one</strong> — a single camera cannot measure
+      it. We use apparent size: your hand's image span shrinks ∝ 1/distance,
+      so moving the hand toward the camera reads as "forward". It is coarse
+      and wobbly — and good enough, because <em>the clutch only ever uses
+      deltas</em>, never absolute positions. Watch the robot push its hand
+      forward as yours approaches the camera.</li>
+  <li><strong>Raw landmarks jitter.</strong> Toggle the One-Euro filter off
+      and pinch: the target buzzes. The filter is a low-pass whose cutoff
+      rises with speed — strong smoothing at rest (no jitter), weak when you
+      move fast (no lag). Classic teleop tool, 40 lines in
+      <code>js/filters.js</code>.</li>
+  <li><strong>Lose tracking and nothing bad happens:</strong> hand out of
+      frame &gt; 0.5 s ⇒ the clutch disengages and the target freezes — the
+      same watchdog + deadman story the real-robot path insists on
+      (lesson §9).</li>
+</ul>
+
+<div class="callout"><span class="title">Which camera does it use?</span>
+The browser's default. If your machine has several cameras (or a multi-sensor
+device such as a depth camera, whose infrared/depth streams render gray and
+can't track hands), pick the right one in the browser itself: in Chrome,
+click the camera icon in the address bar — or Site settings → Camera — select
+your normal color webcam, then reload.</div>
+
+<h2 id="bridge">Drive the actual MuJoCo simulator</h2>
+<p>This page speaks the same WebSocket JSON as the VR headset page, so the
+Python pipeline can't tell your webcam from a PICO controller. On the machine
+with the repo:</p>
+<pre class="mathbox">uv run test-in-sim --source webcam     # starts the HTTPS bridge + the viewer
+# then open the printed https://…:8443 URL (this very page, served by Python),
+# accept the self-signed-certificate warning once (lesson §8 explains why),
+# start the camera and press "drive the simulator".</pre>
+<p>The in-page robot keeps running as a preview; the MuJoCo robot follows the
+same pinches via <code>src/teleop/sources/webcam.py</code> — which inherits
+the entire server, watchdog and clutch from the Pico source. One protocol,
+two "controllers". (<code>test-in-real</code> accepts
+<code>--source webcam</code> too, but only with the dry-run robot: a pinch
+detected by a camera is not a hardware-grade deadman, so the argparse gate of
+lesson §9 keeps it off real motors.)</p>
+
+<script type="module">
+"use strict";
+import { loadChain, homeAngles } from "./js/chain.js";
+import { stepArm, defaultSettings } from "./js/ik3d.js";
+import { RobotView } from "./js/robotview.js";
+import { HandTracker, drawOverlay } from "./js/hands.js";
+import { OneEuroVec3 } from "./js/filters.js";
+import { xrToMj, Clutch } from "./js/mapping.js";
+
+const $ = (id) => document.getElementById(id);
+const robot = new URLSearchParams(location.search).get("robot") ?? "k1";
+$("robotSel").value = robot;
+$("robotSel").addEventListener("change", () => (location.search = `?robot=${$("robotSel").value}`));
+$("scale").addEventListener("input", () => {
+  $("scalev").textContent = (+$("scale").value).toFixed(1) + "×";
+  for (const c of Object.values(clutches)) c.scale = +$("scale").value;
+});
+
+/* ---------------- the in-page robot (optional: page works without it) ----- */
+let view = null;
+try {
+  const chain = await loadChain(robot);
+  view = new RobotView($("viewport"), chain, { onTargetMoved: null });
+  view.chain = chain;
+} catch (err) {
+  $("chainNotice").hidden = false;
+  $("chainNotice").textContent = err.message + " — camera and bridge still work without the preview.";
+}
+
+/* Targets start on the palms (like robot.reset()); one clutch per hand. */
+const initialTarget = (arm) =>
+  view ? view.getTarget(arm) : [0.25, arm === "left" ? 0.2 : -0.2, 0.75];
+const clutches = { left: new Clutch(initialTarget("left")), right: new Clutch(initialTarget("right")) };
+const filters = { left: new OneEuroVec3({ minCutoff: 1.0, beta: 0.05 }),
+                  right: new OneEuroVec3({ minCutoff: 1.0, beta: 0.05 }) };
+const lastSeen = { left: -1e9, right: -1e9 };
+const STALE_AFTER_MS = 500; // same watchdog threshold as sources/pico.py
+
+/* ----------------------------------------------------------- the camera -- */
+const tracker = new HandTracker();
+let tracking = false;
+$("swapHands").addEventListener("input", () => (tracker.swapHands = $("swapHands").checked));
+
+$("startBtn").addEventListener("click", async () => {
+  $("startBtn").disabled = true;
+  try {
+    await tracker.init($("video"), (msg) => setChip("camChip", msg, "warn"));
+    $("camNotice").hidden = true;
+    setChip("camChip", "camera on", "ok");
+    tracking = true;
+    $("connectBtn").disabled = false;
+  } catch (err) {
+    setChip("camChip", "camera failed", "err");
+    $("camNotice").textContent =
+      `Could not start: ${err.message ?? err}. Camera needs a localhost or https page ` +
+      `(use \`uv run serve-web\` or the bridge URL), plus internet for the MediaPipe model.`;
+    $("startBtn").disabled = false;
+  }
+});
+
+/* ----------------------------------------------------------- the bridge -- */
+let ws = null;
+$("connectBtn").addEventListener("click", () => {
+  if (ws) { ws.close(); return; }
+  if (location.protocol !== "https:") {
+    setChip("bridgeChip", "bridge needs the https:// URL printed by test-in-sim --source webcam", "err");
+    return;
+  }
+  // Served by the Python bridge ⇒ the WebSocket lives at the same host.
+  ws = new WebSocket(`wss://${location.host}/ws`);
+  ws.onopen = () => { setChip("bridgeChip", "driving the simulator", "ok"); $("connectBtn").textContent = "🔌 disconnect"; };
+  ws.onclose = () => { ws = null; setChip("bridgeChip", "bridge: not connected", ""); $("connectBtn").textContent = "🔌 drive the simulator"; };
+  ws.onerror = () => ws && ws.close();
+});
+
+/* ---------------------------------------------------------- frame loop --- */
+const overlay = $("overlay");
+const settings = defaultSettings();
+
+function frame(dt, nowMs) {
+  let hands = { left: null, right: null };
+  if (tracking) {
+    hands = tracker.read(nowMs);
+    if (overlay.width !== $("video").videoWidth) {
+      overlay.width = $("video").videoWidth;
+      overlay.height = $("video").videoHeight;
+    }
+    drawOverlay(overlay, hands);
+  }
+
+  for (const arm of ["left", "right"]) {
+    const sample = hands[arm];
+    let target;
+    if (sample) {
+      lastSeen[arm] = nowMs;
+      const posXR = $("filterOn").checked ? filters[arm].filter(sample.posXR, nowMs / 1000) : sample.posXR;
+      sample.posXRf = posXR;
+      target = clutches[arm].update(sample.pinch, xrToMj(posXR)); // deadman: move only while pinching
+      setChip(arm + "Chip", `${arm}: ${sample.pinch ? "PINCHED — driving" : "open (frozen)"}`,
+              sample.pinch ? "ok" : "");
+    } else {
+      // Watchdog: no fresh data ⇒ disengage the clutch, hold the target.
+      if (nowMs - lastSeen[arm] > STALE_AFTER_MS) {
+        clutches[arm].update(false, null);
+        filters[arm].reset();
+        setChip(arm + "Chip", `${arm}: not tracked`, lastSeen[arm] < 0 ? "" : "warn");
+      }
+      target = clutches[arm].target;
+    }
+    if (view) {
+      view.setTarget(arm, target);
+      view.q[arm] = stepArm(view.chain, arm, view.q[arm], target, dt, settings).q;
+    }
+  }
+  if (view) view.updateArms();
+
+  // Stream to Python — the exact JSON the WebXR page sends (lesson §8),
+  // with the pinch standing in for the grip button.
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    const msg = (s) => s && {
+      pos: s.posXRf ?? s.posXR,
+      quat_xyzw: [0, 0, 0, 1],  // orientation untracked — 4-DoF arms don't use it
+      grip: s.pinch,
+      trigger: Math.max(0, Math.min(1, 1.5 - s.ratio)),
+    };
+    ws.send(JSON.stringify({ t: nowMs / 1000, left: msg(hands.left), right: msg(hands.right) }));
+  }
+}
+
+if (view) {
+  view.start((dt) => frame(dt, performance.now()));
+} else {
+  let lastT = performance.now();
+  const tick = (now) => {
+    requestAnimationFrame(tick);
+    frame(Math.min((now - lastT) / 1000, 0.05), now);
+    lastT = now;
+  };
+  requestAnimationFrame(tick);
+}
+
+function setChip(id, text, cls) {
+  const el = $(id);
+  el.textContent = text;
+  el.className = "chip " + (cls ?? "");
+}
+$("scalev").textContent = "1.0×";
+</script>
+</main>
+</body>
+</html>

@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<!--
+  Playground 3 — the real arm in 3D (pairs with lesson §5–§6).
+
+  Same differential IK as page 2, but now on the measured geometry of the
+  actual Booster robot (web/chains/*.json, exported from the MuJoCo model by
+  `uv run export-chain`). web/js/ik3d.js is a line-for-line mirror of
+  src/teleop/ik.py — same damped least squares, same default gains, same
+  clamps — and web/js/chain.js plays the role of MuJoCo's FK.
+
+  New things you can only see on the real arm:
+    * joint LIMITS (the bars) — a toy arm spins freely, a real one does not;
+    * the pronation joint (elbow_pitch) that cannot move the hand point;
+    * the DoF budget: a demo switch asks the 4-DoF arm to also hold its hand
+      orientation, and you watch position tracking get corrupted — the reason
+      RobotSpec.track_orientation is False in the Python code.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>3 · The real arm in 3D — ik-teleop playgrounds</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav class="top">
+  <span class="brand">ik-teleop playgrounds</span>
+  <a href="index.html">Hub</a>
+  <a href="01-forward-kinematics.html">1 · Forward kinematics</a>
+  <a href="02-differential-ik.html">2 · Differential IK</a>
+  <a class="here" href="03-arm-3d.html">3 · The real arm in 3D</a>
+  <a href="04-webcam-teleop.html">4 · Webcam teleop</a>
+  <a href="../lesson/index.html">Written lesson ↗</a>
+</nav>
+<main>
+
+<h1>The real arm: measured joints, real limits, a tight DoF budget</h1>
+<p class="subtitle">Drag the red/green cubes (same colors as the MuJoCo
+scene). Orbit with the mouse, zoom with the wheel. This skeleton is the
+robot's actual kinematic chain, measured from the vendor model — not a
+drawing of it.</p>
+
+<div class="panel controls">
+  <label>robot
+    <select id="robotSel">
+      <option value="k1">Booster K1</option>
+      <option value="t1">Booster T1</option>
+    </select>
+  </label>
+  <label>gain <input id="gain" type="range" min="1" max="30" value="12" step="0.5">
+    <span class="value" id="gainv"></span></label>
+  <label>damping λ <input id="damping" type="range" min="0" max="0.3" value="0.05" step="0.005">
+    <span class="value" id="dampingv"></span></label>
+  <label>posture gain <input id="posture" type="range" min="0" max="2" value="0.5" step="0.1">
+    <span class="value" id="posturev"></span></label>
+  <label><input id="trackOri" type="checkbox"> also track orientation (DoF-budget demo)</label>
+  <button id="resetBtn">reset</button>
+  <span class="chip" id="errL"></span>
+  <span class="chip" id="errR"></span>
+</div>
+
+<div class="split" style="grid-template-columns: 3fr 2fr;">
+  <div class="viewport" id="viewport" style="min-height: 520px;">
+    <div class="notice" id="notice" hidden></div>
+  </div>
+  <div class="panel" style="margin: 0;">
+    <strong>Joint angles vs limits</strong>
+    <div id="bars"></div>
+    <p style="font-size: 0.9rem; color: var(--muted);">Vendor joint names,
+    verbatim — note the K1's odd <code>aa</code> prefixes (lesson §2 explains
+    why we never "fix" them), and that <code>elbow_pitch</code> is really
+    forearm <em>pronation</em>: watch its bar while you drag — position
+    tracking barely needs it, so the nullspace parks it near home.</p>
+  </div>
+</div>
+
+<h2>What to try</h2>
+<ol>
+  <li><strong>Drag a cube behind the robot's back.</strong> The arm follows
+      until a joint bar hits its red limit — then the IK does the best it can
+      inside the limits, exactly like <code>ik.step</code>'s clamp.</li>
+  <li><strong>Posture gain to 0, wander both cubes around, then home them
+      near the hips.</strong> Without the posture pull the elbows end up in
+      strange places (any solution is "a" solution). Turn it back up and the
+      arms relax — same hand positions, more comfortable joints.</li>
+  <li><strong>Flip "also track orientation".</strong> Now the IK solves 6
+      constraint rows (3 position + 3 orientation) with only 4 joints. Watch
+      the tracking-error chips jump and the hands stop short of the cubes:
+      asking for more constraints than you have joints corrupts the ones you
+      care about. This is why the Python spec says
+      <code>track_orientation=False</code> — the DoF budget of lesson §5.</li>
+</ol>
+
+<div class="callout"><span class="title">Where these numbers come from:</span>
+<code>uv run export-chain</code> loads the official MuJoCo model, measures
+every joint's position, axis and limits, and writes
+<code>web/chains/k1.json</code> / <code>t1.json</code> — then verifies its own
+output against MuJoCo to 10⁻¹⁵ m before writing. The page can't drift from the
+robot: there is nothing typed by hand to drift.</div>
+
+<script type="module">
+"use strict";
+import { loadChain, jointRanges, jointNames, homeAngles, fkArm } from "./js/chain.js";
+import { stepArm, defaultSettings } from "./js/ik3d.js";
+import { RobotView } from "./js/robotview.js";
+
+const $ = (id) => document.getElementById(id);
+const robot = new URLSearchParams(location.search).get("robot") ?? "k1";
+$("robotSel").value = robot;
+$("robotSel").addEventListener("change", () => (location.search = `?robot=${$("robotSel").value}`));
+
+const refreshLabels = () => {
+  $("gainv").textContent = (+$("gain").value).toFixed(1) + "/s";
+  $("dampingv").textContent = (+$("damping").value).toFixed(3);
+  $("posturev").textContent = (+$("posture").value).toFixed(1) + "/s";
+};
+for (const id of ["gain", "damping", "posture"]) $(id).addEventListener("input", refreshLabels);
+refreshLabels();
+
+let chain;
+try {
+  chain = await loadChain(robot);
+} catch (err) {
+  $("notice").hidden = false;
+  $("notice").textContent = err.message;
+  throw err;
+}
+
+const view = new RobotView($("viewport"), chain, { onTargetMoved: () => {} });
+
+/* Per-arm state: the orientation each palm has at HOME is the target for the
+   DoF-budget demo ("hold the orientation you started with"). */
+const homeQuat = {};
+for (const arm of ["left", "right"])
+  homeQuat[arm] = fkArm(chain, arm, homeAngles(chain, arm)).palmQuat;
+
+/* Joint-angle bars, built once, updated every frame. */
+const barEls = {};
+for (const arm of ["left", "right"]) {
+  const names = jointNames(chain, arm);
+  for (const name of names) {
+    const row = document.createElement("div");
+    row.innerHTML = `<div style="font: 12px ui-monospace, monospace; color: var(--muted);
+        display: flex; justify-content: space-between;"><span>${name}</span>
+        <span class="deg"></span></div>
+      <div style="height: 8px; background: #eef1f4; border-radius: 4px; margin: 1px 0 7px;">
+        <div class="fill" style="height: 8px; width: 0; border-radius: 4px;
+             background: ${arm === "left" ? "#e64535" : "#33b352"};"></div></div>`;
+    $("bars").appendChild(row);
+    barEls[name] = { fill: row.querySelector(".fill"), deg: row.querySelector(".deg") };
+  }
+}
+
+$("resetBtn").addEventListener("click", () => {
+  for (const arm of ["left", "right"]) {
+    view.q[arm] = homeAngles(chain, arm);
+    view.updateArms();
+    view.setTarget(arm, view.palm(arm));
+  }
+});
+
+view.start((dt) => {
+  const settings = { ...defaultSettings(),
+    posGain: +$("gain").value, damping: +$("damping").value, postureGain: +$("posture").value };
+  for (const arm of ["left", "right"]) {
+    const { q, posErr } = stepArm(chain, arm, view.q[arm], view.getTarget(arm), dt, settings,
+      { trackOrientation: $("trackOri").checked, targetQuat: homeQuat[arm] });
+    view.q[arm] = q;
+
+    const chip = $(arm === "left" ? "errL" : "errR");
+    chip.textContent = `${arm} ${(posErr * 1000).toFixed(0)} mm`;
+    chip.className = "chip " + (posErr < 0.01 ? "ok" : posErr < 0.05 ? "warn" : "err");
+
+    const ranges = jointRanges(chain, arm), names = jointNames(chain, arm);
+    names.forEach((name, i) => {
+      const [lo, hi] = ranges[i], v = q[i];
+      barEls[name].fill.style.width = `${(100 * (v - lo)) / (hi - lo)}%`;
+      barEls[name].deg.textContent = `${((v * 180) / Math.PI).toFixed(0)}°`;
+      const atLimit = v - lo < 0.03 || hi - v < 0.03;
+      barEls[name].fill.style.background = atLimit ? "#d1242f"
+        : arm === "left" ? "#e64535" : "#33b352";
+    });
+  }
+  view.updateArms();
+});
+</script>
+</main>
+</body>
+</html>

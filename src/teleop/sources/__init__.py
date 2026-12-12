@@ -8,6 +8,8 @@ are just different implementations of ``TargetSource``:
 * ``mouse``     — the user drags the target cubes in the MuJoCo viewer
                   (``MouseSource`` below — it does literally nothing!).
 * ``pico``      — PICO VR controllers via a WebXR page (``pico.py``).
+* ``webcam``    — your hands, tracked by your webcam in the browser
+                  (``webcam.py``; pinch = grip. Same wire protocol as pico).
 
 The contract: ``get_targets(t)`` returns a ``TargetFrame`` with the new
 absolute target pose per hand, or ``None`` meaning "I have nothing to say,
@@ -21,7 +23,7 @@ from dataclasses import dataclass
 
 from teleop.mapping import Pose
 
-SOURCE_NAMES = ("trajectory", "mouse", "pico")
+SOURCE_NAMES = ("trajectory", "mouse", "pico", "webcam")
 
 
 @dataclass
@@ -70,4 +72,8 @@ def make_source(name: str, initial: TargetFrame, *, scale: float = 1.0, port: in
         from teleop.sources.pico import PicoSource  # imported lazily: needs network deps
 
         return PicoSource(initial, scale=scale, port=port)
+    if name == "webcam":
+        from teleop.sources.webcam import WebcamSource  # lazy, same reason
+
+        return WebcamSource(initial, scale=scale, port=port)
     raise ValueError(f"unknown source {name!r}; pick one of {SOURCE_NAMES}")

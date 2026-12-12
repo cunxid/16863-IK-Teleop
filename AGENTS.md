@@ -21,7 +21,8 @@ builds and understands this system, from an empty folder to VR teleoperation.
 
 Concretely:
 
-1. Every source file (`src/teleop/**`, `assets/*.xml`, `pyproject.toml`) must be
+1. Every source file (`src/teleop/**`, `assets/*.xml`, `pyproject.toml`, and
+   the interactive pages `web/*.html` + `web/*.css` + `web/js/*.js`) must be
    covered by a section of `lesson/index.html` that explains what it does and why.
 2. **Any code change must update the lesson in the same change.** New file → new
    lesson section. Changed behavior → changed explanation and code excerpts.
@@ -50,7 +51,7 @@ Concretely:
 ## Architecture (one line per stage)
 
 ```
-TargetSource (trajectory | mouse | pico) ──writes──▶ mocap target bodies (in MuJoCo data)
+TargetSource (trajectory | mouse | pico | webcam) ──writes──▶ mocap target bodies (in MuJoCo data)
 mocap targets ──tracked by──▶ differential IK (ik.py, damped least squares)
 IK ──updates──▶ data.qpos of the arm joints (kinematic sim: mj_forward, no mj_step)
 qpos ──shown in──▶ MuJoCo viewer (test-in-sim)   and/or   streamed to ──▶ RealRobot (test-in-real)
@@ -65,13 +66,25 @@ src/teleop/
   quat.py         # quaternion helpers (wxyz) — the only math utilities
   ik.py           # differential IK: pose error → joint velocities → qpos
   mapping.py      # VR→robot frame conversion + clutch (relative mapping)
-  sources/        # TargetSource implementations: trajectory, mouse, pico (WebXR)
+  sources/        # TargetSource implementations: trajectory, mouse, pico (WebXR), webcam (hand tracking)
   real_robot.py   # RealRobot interface + DryRunRobot (default) + robot factory
   booster.py      # real Booster driver (K1 + T1): robot stands/balances itself (UpperBodyCustomControl), we command only the arms
   run_sim.py      # entry point: test-in-sim
   run_real.py     # entry point: test-in-real
-  tools/          # setup_assets (download robot models), check_lesson
+  tools/          # setup_assets (download robot models), check_lesson, export_chain, serve_web
+web/              # interactive playgrounds (lesson §11): FK → IK → 3D arm → webcam teleop
+  *.html          # one self-explaining page per concept + the hub (index.html)
+  js/*.js         # browser mirrors of the Python math (quat, mapping/clutch, ik, chain FK) + hands/filters/robotview
+  vendor/         # three.js, vendored (committed; pages must work offline)
+  chains/         # arm kinematics measured from the MuJoCo models by export-chain (generated, gitignored)
 ```
+
+Web-page rules: the `web/js/*` modules must stay faithful mirrors of their
+Python counterparts (same algorithm, same defaults — if you retune `ik.py`,
+retune `ik3d.js` in the same change); robot geometry is never typed into the
+pages by hand, it comes from `uv run export-chain` (which self-checks against
+MuJoCo); the only runtime CDN dependency allowed is MediaPipe on the webcam
+page.
 
 ## Commands
 
@@ -83,6 +96,7 @@ uv run test-in-sim            # demo: scripted trajectory in the MuJoCo viewer
 uv run test-in-sim --robot-spec t1  # same, on the Booster T1 (default is k1)
 uv run test-in-sim --source mouse   # drag the red/green target cubes yourself
 uv run test-in-sim --source pico    # VR: open the printed URL in the Pico browser
+uv run test-in-sim --source webcam  # webcam hand tracking: open the printed URL, pinch to grab
 uv run test-in-sim --headless       # no GUI; prints tracking error (CI/servers)
 uv run test-in-real           # stream IK joint targets to a robot (default: dry-run)
 uv sync --extra real          # add Booster's SDK (hardware only; Linux wheels)
@@ -90,6 +104,8 @@ uv run test-in-real --robot k1 --stand   # real K1: stand up, balance, then VR-d
 uv run test-in-real --robot t1 --stand   # same, real T1 (the IK brain follows --robot)
 uv run pytest                 # unit tests
 uv run check-lesson           # enforce the Lesson Rule
+uv run export-chain           # measure arm kinematics into web/chains/*.json (for the web pages)
+uv run serve-web              # serve web/ + lesson/ on http://localhost:8000
 uv run render-videos          # demo MP4s into video/ (offscreen, EGL; no display)
 uv run render-videos --robot-spec t1     # same clips, rendered on the T1
 ```
@@ -120,8 +136,10 @@ uv run render-videos --robot-spec t1     # same clips, rendered on the T1
 `run_real.py` must always keep: joint-limit clamping, per-tick joint velocity
 clamping, a deadman (targets only move while the grip button is held), and a
 watchdog (stale VR data ⇒ hold position). It must also keep its argparse
-gates: deadman-free sources (anything but `pico`) are allowed only with
-`--robot dryrun`, `--rate` values in the IK's unstable zone (gain·dt ≥ 2)
+gates: sources other than `pico` are allowed only with `--robot dryrun`
+(trajectory/mouse have no deadman at all; `webcam` has one, but a
+vision-detected pinch is not a hardware-grade deadman button — it stays
+sim/dryrun-only), `--rate` values in the IK's unstable zone (gain·dt ≥ 2)
 are rejected, `--stand` (a physical stand-up) requires a hardware robot
 (`--robot k1` or `--robot t1`), and the IK brain must be the same robot as
 the body (`--robot-spec` defaults to `--robot` and a mismatch is refused —

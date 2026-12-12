@@ -25,6 +25,8 @@ test-in-real = "teleop.run_real:main"
 setup-assets = "teleop.tools.setup_assets:main"
 check-lesson = "teleop.tools.check_lesson:main"
 render-videos = "teleop.tools.render_videos:main"
+export-chain = "teleop.tools.export_chain:main"
+serve-web = "teleop.tools.serve_web:main"
 
 [dependency-groups]
 dev = [

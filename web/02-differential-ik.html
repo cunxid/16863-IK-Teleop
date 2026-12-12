@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<!--
+  Playground 2 — differential IK (pairs with lesson §5, the heart).
+
+  The same planar arm as page 1, but now YOU drag the target and the arm
+  chases it with the exact algorithm of src/teleop/ik.py:
+
+      error → twist (gain·error) → jacobian → damped least squares
+      → nullspace posture pull → speed cap → q += dq·dt
+
+  Everything is visible: the error vector, each jacobian column ("what moving
+  this joint does to the hand"), the solved dq, and a stability badge for
+  gain·dt. The preset buttons reproduce the lesson's two pitfalls on purpose —
+  the singularity explosion (λ→0) and explicit-Euler instability (gain·dt ≥ 2,
+  the very thing run_real.py's --rate gate refuses).
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>2 · Differential IK — ik-teleop playgrounds</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav class="top">
+  <span class="brand">ik-teleop playgrounds</span>
+  <a href="index.html">Hub</a>
+  <a href="01-forward-kinematics.html">1 · Forward kinematics</a>
+  <a class="here" href="02-differential-ik.html">2 · Differential IK</a>
+  <a href="03-arm-3d.html">3 · The real arm in 3D</a>
+  <a href="04-webcam-teleop.html">4 · Webcam teleop</a>
+  <a href="../lesson/index.html">Written lesson ↗</a>
+</nav>
+<main>
+
+<h1>Differential IK: chase the target, one small step at a time</h1>
+<p class="subtitle">Drag the ⊕ target anywhere. Every frame the arm solves
+"which tiny joint motion closes the gap?" — never a full pose, always one
+step. That's why tracking a moving hand comes for free (lesson §5).</p>
+
+<div class="panel controls">
+  <label>gain <input id="gain" type="range" min="1" max="30" value="12" step="0.5">
+    <span class="value" id="gainv"></span></label>
+  <label>damping λ <input id="damping" type="range" min="0" max="0.3" value="0.05" step="0.001">
+    <span class="value" id="dampingv"></span></label>
+  <label>time step dt <input id="dt" type="range" min="0" max="8" value="3" step="1">
+    <span class="value" id="dtv"></span></label>
+  <label><input id="threeLinks" type="checkbox"> third link</label>
+  <label id="postureRow" hidden>posture gain <input id="posture" type="range" min="0" max="2" value="0.5" step="0.1">
+    <span class="value" id="posturev"></span></label>
+  <button id="runBtn">⏸ pause</button>
+  <button id="stepBtn">step once</button>
+</div>
+
+<div class="panel controls">
+  <span>Break it on purpose:</span>
+  <button id="presetNominal">✅ nominal</button>
+  <button id="presetSingular">💥 singularity (λ→0)</button>
+  <button id="presetUnstable">🌀 unstable (gain·dt ≥ 2)</button>
+  <button id="presetNullspace">🧘 nullspace posture</button>
+  <span id="stability" class="chip"></span>
+  <span id="errchip" class="chip"></span>
+</div>
+
+<canvas id="board" class="board" width="1000" height="620"></canvas>
+
+<div class="mathbox" id="mathbox"></div>
+
+<h2>Reading the picture</h2>
+<ul>
+  <li>The <strong>dashed arrow</strong> is the position error — the IK's only
+      wish: "move the hand along me". Multiplied by <code>gain</code> it
+      becomes the desired hand velocity (the <em>twist</em>).</li>
+  <li>The <strong>colored arrows at the hand</strong> are the jacobian
+      columns: "if joint k alone turned at 1 rad/s, the hand would move along
+      this arrow". The IK's whole job is mixing these arrows to reproduce the
+      dashed one.</li>
+  <li>The <strong>bars (top left)</strong> are the solved joint velocities dq
+      against the ±4 rad/s cap — the same per-joint cap as
+      <code>ik.py</code>.</li>
+</ul>
+
+<div class="callout pitfall"><span class="title">Pitfall 1 — the singularity
+(λ→0):</span> press 💥. The target sits just outside the workspace, the arm
+stretches straight, and the two jacobian arrows become (anti)parallel — no
+mix of them can move the hand further out. Plain least squares would divide
+by almost-zero; watch <em>manipulability</em> go to 0 and the dq bars slam
+into the cap. Now raise λ back to 0.05: the damping trades a little accuracy
+near the target for not exploding. That is the "damped" in damped least
+squares.</div>
+
+<div class="callout pitfall"><span class="title">Pitfall 2 — instability
+(gain·dt ≥ 2):</span> press 🌀. Each step tries to close
+<code>gain·dt</code> of the error; above 1 it overshoots, and above 2 each
+overshoot is <em>bigger</em> than the last — explicit Euler integration
+diverges and the arm thrashes. This product is exactly why
+<code>run_real.py</code> refuses low <code>--rate</code> values before a real
+robot ever sees a command.</div>
+
+<div class="callout"><span class="title">The nullspace (needs the third
+link):</span> press 🧘, drag the target somewhere, then stop moving it. The
+hand stays pinned — but the arm keeps slowly morphing toward its relaxed home
+pose. The posture pull is projected through (I − J⁺J), the directions the
+hand cannot feel. Set posture gain to 0 and the arm freezes in whatever
+awkward pose it reached.</div>
+
+<script type="module">
+"use strict";
+
+/* ----------------------------------------------------------- constants --- */
+const LINKS2 = [0.30, 0.25], LINKS3 = [0.30, 0.25, 0.18];
+const Q_HOME = [0.35, 0.7, 0.0];      // [rad] relaxed posture (posture task)
+const Q_LIMIT = 3.0;                  // [rad] generous joint limits
+const MAX_JOINT_VEL = 4.0;            // [rad/s] — same cap as ik.py
+const DT_CHOICES = [1/240, 1/120, 1/60, 1/30, 1/15, 1/10, 1/6, 1/5, 1/4];
+const COLORS = ["#0969da", "#bf3989", "#9a6700"];
+
+const $ = (id) => document.getElementById(id);
+const board = $("board"), ctx = board.getContext("2d");
+const S = board.width / 1.7;
+const toPx = ([x, z]) => [board.width / 2 + x * S, board.height / 2 + 40 - z * S];
+const fromPx = (px, py) => [(px - board.width / 2) / S, (board.height / 2 + 40 - py) / S];
+
+/* --------------------------------------------------------------- state --- */
+let q = [0.35, 0.7];                  // joint angles [rad]
+let target = [0.35, 0.25];            // [m]
+let running = true;
+let last = { J: [[], []], dq: [], twist: [0, 0], manip: 0, err: 0 };
+
+const links = () => ($("threeLinks").checked ? LINKS3 : LINKS2);
+
+/* -------------------------------------------- FK + jacobian (planar) ----- */
+function fkPts(q, L) {
+  const pts = [[0, 0]];
+  let th = 0, x = 0, z = 0;
+  for (let k = 0; k < L.length; k++) {
+    th += q[k]; x += L[k] * Math.cos(th); z += L[k] * Math.sin(th);
+    pts.push([x, z]);
+  }
+  return pts;
+}
+
+/* Column k = rot90(hand − anchor_k): the velocity the hand gets from joint k
+   turning at 1 rad/s. (The planar twin of mj_jac / chain.js.) */
+function jacobian(pts) {
+  const hand = pts[pts.length - 1];
+  const J = [[], []];
+  for (let k = 0; k + 1 < pts.length; k++) {
+    J[0].push(-(hand[1] - pts[k][1]));
+    J[1].push(hand[0] - pts[k][0]);
+  }
+  return J;
+}
+
+/* --------------------------------- one IK step — the mirror of ik.py ----- */
+function ikStep(dt) {
+  const L = links();
+  const pts = fkPts(q, L);
+  const hand = pts[pts.length - 1];
+  const gain = +$("gain").value, lambda = +$("damping").value;
+
+  // 1. error → twist
+  const e = [target[0] - hand[0], target[1] - hand[1]];
+  const twist = [gain * e[0], gain * e[1]];
+  // 2. jacobian
+  const J = jacobian(pts);
+  // 3. damped least squares: dq = Jᵀ (JJᵀ + λ²I)⁻¹ twist
+  let dq = dls(J, twist, lambda);
+  // 4. nullspace posture pull (only meaningful with the redundant 3rd link)
+  const pg = L.length === 3 ? +$("posture").value : 0;
+  if (pg > 0) {
+    const dqP = q.map((qi, i) => pg * (Q_HOME[i] - qi));
+    const leak = dls(J, matVec(J, dqP), 1e-6);   // ≈ J⁺ J dqP, exact pinv
+    dq = dq.map((v, i) => v + dqP[i] - leak[i]);
+  }
+  // 5. uniform speed cap (preserves the hand's direction of motion)
+  const peak = Math.max(...dq.map(Math.abs));
+  if (peak > MAX_JOINT_VEL) dq = dq.map((v) => (v * MAX_JOINT_VEL) / peak);
+  // integrate + clamp
+  q = q.map((qi, i) => Math.min(Math.max(qi + dq[i] * dt, -Q_LIMIT), Q_LIMIT));
+
+  const JJt = mulJJt(J, 0);
+  last = { J, dq, twist, err: Math.hypot(...e),
+           manip: Math.sqrt(Math.max(JJt[0][0] * JJt[1][1] - JJt[0][1] * JJt[1][0], 0)) };
+}
+
+function dls(J, b, lambda) {
+  const A = mulJJt(J, lambda * lambda);
+  const det = A[0][0] * A[1][1] - A[0][1] * A[1][0];
+  const y = [( A[1][1] * b[0] - A[0][1] * b[1]) / det,
+             (-A[1][0] * b[0] + A[0][0] * b[1]) / det];
+  return J[0].map((_, k) => J[0][k] * y[0] + J[1][k] * y[1]); // Jᵀ y
+}
+const mulJJt = (J, reg) => [
+  [dot(J[0], J[0]) + reg, dot(J[0], J[1])],
+  [dot(J[1], J[0]), dot(J[1], J[1]) + reg]];
+const dot = (a, b) => a.reduce((s, v, i) => s + v * b[i], 0);
+const matVec = (A, v) => A.map((row) => dot(row, v));
+
+/* ------------------------------------------------------------ drawing --- */
+function draw() {
+  const L = links();
+  const pts = fkPts(q, L);
+  const hand = pts[pts.length - 1];
+  ctx.clearRect(0, 0, board.width, board.height);
+
+  // grid + axes
+  ctx.strokeStyle = "#eef1f4"; ctx.lineWidth = 1;
+  for (let m = -0.8; m <= 0.81; m += 0.1) {
+    line(toPx([m, -0.9]), toPx([m, 0.9])); line(toPx([-0.9, m]), toPx([0.9, m]));
+  }
+  ctx.strokeStyle = "#c6cdd4";
+  line(toPx([-0.85, 0]), toPx([0.85, 0])); line(toPx([0, -0.85]), toPx([0, 0.85]));
+
+  // workspace edge (so the singularity preset makes visual sense)
+  const rMax = L.reduce((a, b) => a + b, 0);
+  ctx.strokeStyle = "rgba(9,105,218,0.3)"; ctx.setLineDash([6, 5]);
+  ctx.beginPath(); ctx.arc(...toPx([0, 0]), rMax * S, 0, 2 * Math.PI); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // jacobian columns as arrows at the hand (m/rad, scaled ×0.4 to fit)
+  last.J[0].forEach((_, k) => {
+    arrow(hand, [hand[0] + 0.4 * last.J[0][k], hand[1] + 0.4 * last.J[1][k]], COLORS[k], 2.5);
+  });
+  // error arrow hand → target
+  ctx.setLineDash([7, 5]);
+  arrow(hand, target, "#1f2328", 2);
+  ctx.setLineDash([]);
+
+  // the arm
+  ctx.lineCap = "round";
+  for (let k = 0; k + 1 < pts.length; k++) {
+    ctx.strokeStyle = "#39414b"; ctx.lineWidth = 11;
+    line(toPx(pts[k]), toPx(pts[k + 1]));
+  }
+  pts.forEach((p, k) => {
+    ctx.fillStyle = k === pts.length - 1 ? "#2f81f7" : COLORS[Math.min(k, 2)];
+    ctx.beginPath(); ctx.arc(...toPx(p), k === pts.length - 1 ? 9 : 7, 0, 2 * Math.PI); ctx.fill();
+  });
+
+  // the target ⊕
+  const [tx, ty] = toPx(target);
+  ctx.strokeStyle = "#d1242f"; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(tx, ty, 12, 0, 2 * Math.PI); ctx.stroke();
+  line([tx - 18, ty], [tx + 18, ty]); line([tx, ty - 18], [tx, ty + 18]);
+
+  // dq bars vs the ±4 rad/s cap (top left)
+  ctx.font = "13px system-ui";
+  last.dq.forEach((v, k) => {
+    const y = 26 + k * 24;
+    ctx.fillStyle = "#eef1f4"; ctx.fillRect(70, y - 11, 160, 16);
+    ctx.fillStyle = COLORS[k];
+    ctx.fillRect(150, y - 11, (Math.min(Math.abs(v), MAX_JOINT_VEL) / MAX_JOINT_VEL) * 80 * Math.sign(v), 16);
+    ctx.fillStyle = "#57606a";
+    ctx.fillText(`dq${k + 1} ${v.toFixed(2).padStart(6)}`, 8, y + 2);
+  });
+  ctx.fillStyle = "#57606a";
+  ctx.fillText("joint velocities vs ±4 rad/s cap", 8, 10 + last.dq.length * 24 + 16);
+}
+
+function arrow(a, b, color, width) {
+  const [ax, ay] = toPx(a), [bx, by] = toPx(b);
+  const ang = Math.atan2(by - ay, bx - ax);
+  ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = width;
+  line([ax, ay], [bx, by]);
+  ctx.beginPath();
+  ctx.moveTo(bx, by);
+  ctx.lineTo(bx - 10 * Math.cos(ang - 0.45), by - 10 * Math.sin(ang - 0.45));
+  ctx.lineTo(bx - 10 * Math.cos(ang + 0.45), by - 10 * Math.sin(ang + 0.45));
+  ctx.fill();
+}
+const line = (a, b) => { ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); };
+
+/* ------------------------------------------------------- the readouts --- */
+function writeMath() {
+  const f = (v) => (v >= 0 ? " " : "") + v.toFixed(3);
+  const row = (r) => last.J[r].map(f).join("  ");
+  const lambda = +$("damping").value;
+  $("mathbox").textContent =
+`J (hand velocity per joint velocity)        twist = gain · error
+    ⎡ ${row(0)} ⎤   [ m/rad ]                [ ${f(last.twist[0])}, ${f(last.twist[1])} ] m/s
+    ⎣ ${row(1)} ⎦
+dq = Jᵀ (J Jᵀ + λ²I)⁻¹ · twist  (λ = ${lambda.toFixed(3)})
+   = [ ${last.dq.map(f).join(", ")} ] rad/s
+manipulability √det(JJᵀ) = ${last.manip.toFixed(4)}   (0 means singular — arrows parallel)`;
+
+  const gdt = (+$("gain").value) * DT_CHOICES[+$("dt").value];
+  const chip = $("stability");
+  chip.textContent = `gain·dt = ${gdt.toFixed(2)} ${gdt < 1 ? "(stable)" : gdt < 2 ? "(overshoots)" : "(DIVERGES)"}`;
+  chip.className = "chip " + (gdt < 1 ? "ok" : gdt < 2 ? "warn" : "err");
+  const err = $("errchip");
+  err.textContent = `error ${(last.err * 1000).toFixed(0)} mm`;
+  err.className = "chip " + (last.err < 0.01 ? "ok" : "");
+}
+
+/* -------------------------------------------------------------- wiring --- */
+function refreshLabels() {
+  $("gainv").textContent = (+$("gain").value).toFixed(1) + "/s";
+  $("dampingv").textContent = (+$("damping").value).toFixed(3);
+  const dt = DT_CHOICES[+$("dt").value];
+  $("dtv").textContent = `1/${Math.round(1 / dt)} s`;
+  $("posturev").textContent = (+$("posture").value).toFixed(1) + "/s";
+  $("postureRow").hidden = !$("threeLinks").checked;
+}
+for (const id of ["gain", "damping", "dt", "posture"])
+  $(id).addEventListener("input", refreshLabels);
+$("threeLinks").addEventListener("input", () => {
+  q = $("threeLinks").checked ? [0.35, 0.7, 0.0] : q.slice(0, 2);
+  refreshLabels();
+});
+
+$("runBtn").addEventListener("click", () => {
+  running = !running;
+  $("runBtn").textContent = running ? "⏸ pause" : "▶ run";
+});
+$("stepBtn").addEventListener("click", () => {
+  running = false; $("runBtn").textContent = "▶ run";
+  ikStep(DT_CHOICES[+$("dt").value]); draw(); writeMath();
+});
+
+/* presets */
+const set = (id, v) => { $(id).value = v; };
+$("presetNominal").addEventListener("click", () => {
+  set("gain", 12); set("damping", 0.05); set("dt", 2);
+  target = [0.35, 0.25]; running = true; $("runBtn").textContent = "⏸ pause"; refreshLabels();
+});
+$("presetSingular").addEventListener("click", () => {
+  set("gain", 12); set("damping", 0.001); set("dt", 2);
+  target = [($("threeLinks").checked ? 0.73 : 0.55) + 0.1, 0.12]; // just out of reach
+  running = true; $("runBtn").textContent = "⏸ pause"; refreshLabels();
+});
+$("presetUnstable").addEventListener("click", () => {
+  set("gain", 12); set("damping", 0.05); set("dt", 7);            // 12 · 1/5 = 2.4
+  target = [0.3, 0.15]; running = true; $("runBtn").textContent = "⏸ pause"; refreshLabels();
+});
+$("presetNullspace").addEventListener("click", () => {
+  $("threeLinks").checked = true; q = [0.35, 0.7, 0.0];
+  set("gain", 12); set("damping", 0.05); set("dt", 2); set("posture", 0.5);
+  target = [0.42, -0.15]; running = true; $("runBtn").textContent = "⏸ pause"; refreshLabels();
+});
+
+/* target dragging: press anywhere — the target jumps to the pointer */
+let dragging = false;
+const moveTarget = (ev) => {
+  const r = board.getBoundingClientRect();
+  const scale = board.width / r.width;
+  target = fromPx((ev.clientX - r.left) * scale, (ev.clientY - r.top) * scale);
+};
+board.addEventListener("pointerdown", (ev) => { dragging = true; board.setPointerCapture(ev.pointerId); moveTarget(ev); });
+board.addEventListener("pointermove", (ev) => dragging && moveTarget(ev));
+board.addEventListener("pointerup", () => (dragging = false));
+
+/* ---------------------------------------------------------- main loop --- */
+function tick() {
+  requestAnimationFrame(tick);
+  if (running) ikStep(DT_CHOICES[+$("dt").value]);
+  draw();
+  writeMath();
+}
+refreshLabels();
+tick();
+</script>
+</main>
+</body>
+</html>

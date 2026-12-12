@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<!--
+  The hub of the interactive playgrounds (lesson §11).
+
+  Each page below is a hands-on toy for one concept of the written lesson, in
+  the same build order. They culminate in the webcam teleop page: track your
+  real hands in the browser and drive the robot — first the in-page robot,
+  then the actual MuJoCo simulator.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ik-teleop · interactive playgrounds</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav class="top">
+  <span class="brand">ik-teleop playgrounds</span>
+  <a class="here" href="index.html">Hub</a>
+  <a href="01-forward-kinematics.html">1 · Forward kinematics</a>
+  <a href="02-differential-ik.html">2 · Differential IK</a>
+  <a href="03-arm-3d.html">3 · The real arm in 3D</a>
+  <a href="04-webcam-teleop.html">4 · Webcam teleop</a>
+  <a href="../lesson/index.html">Written lesson ↗</a>
+</nav>
+<main>
+
+<h1>Play with the ideas before you read the code</h1>
+<p class="subtitle">Four interactive pages, one per core concept of the
+ik-teleop lesson — ending with your webcam driving the robot's hands.</p>
+
+<p>The written <a href="../lesson/index.html">lesson</a> builds a VR
+teleoperation system from an empty folder. These pages let you <em>feel</em>
+each stage first: no install, no robot, just a browser. Work through them in
+order — each one uses what the previous one taught. Pages 3 and 4 use the
+<strong>measured geometry of the real Booster robots</strong> (run
+<code>uv run export-chain</code> once to generate it), and page 4 can drive
+the actual MuJoCo simulator over a WebSocket, exactly like the VR headset
+does.</p>
+
+<div class="cards">
+  <a class="card" href="01-forward-kinematics.html">
+    <h3>1 · Forward kinematics</h3>
+    <p>Joint angles in, hand position out. Move two sliders, watch the arm;
+       discover the workspace and (with a third link) redundancy.</p>
+    <p class="tag">pairs with lesson §3</p>
+  </a>
+  <a class="card" href="02-differential-ik.html">
+    <h3>2 · Differential IK — the heart</h3>
+    <p>Drag the target, watch damped least squares chase it one small step at
+       a time. Break it on purpose: singularities, instability, nullspace.</p>
+    <p class="tag">pairs with lesson §5</p>
+  </a>
+  <a class="card" href="03-arm-3d.html">
+    <h3>3 · The real arm in 3D</h3>
+    <p>The Booster K1/T1's actual 4-DoF arms, measured from the MuJoCo model.
+       Drag the target cubes; see joint limits and the DoF budget bite.</p>
+    <p class="tag">pairs with lesson §5–§6</p>
+  </a>
+  <a class="card" href="04-webcam-teleop.html">
+    <h3>4 · Webcam hand teleop</h3>
+    <p>Your webcam tracks both hands; pinch to grab a target and the robot
+       follows — in the page, or in the real MuJoCo sim via
+       <code>--source webcam</code>.</p>
+    <p class="tag">pairs with lesson §8 and §11</p>
+  </a>
+</div>
+
+<h2>How these pages relate to the code you'll write</h2>
+<p>Nothing here is a slideware animation: the math in these pages is the same
+math, line for line, as the Python you build in the lesson.
+<code class="file">web/js/quat.js</code> mirrors
+<code class="file">src/teleop/quat.py</code>,
+<code class="file">web/js/mapping.js</code> mirrors the clutch in
+<code class="file">src/teleop/mapping.py</code>, and
+<code class="file">web/js/ik3d.js</code> mirrors
+<code class="file">src/teleop/ik.py</code> — same damped-least-squares
+formula, same default gains, same safety clamps. When page 2 oscillates at
+<code>gain·dt ≥ 2</code>, that is the same instability
+<code>run_real.py</code> refuses with its <code>--rate</code> gate.</p>
+
+<footer>
+<p>Part of the ik-teleop teaching repo. Serve locally with
+<code>uv run serve-web</code>; regenerate robot geometry with
+<code>uv run export-chain</code>. The webcam page loads MediaPipe from a CDN
+and needs internet the first time.</p>
+</footer>
+
+</main>
+</body>
+</html>
