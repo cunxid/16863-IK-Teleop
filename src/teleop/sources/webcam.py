@@ -46,7 +46,7 @@ class WebcamSource(PicoSource):
             f"  1. open  https://{lan_ip()}:{self.port}\n"
             f"  2. accept the certificate warning (self-signed, see lesson §8)\n"
             f"  3. click 'start camera' (needs internet once, for MediaPipe),\n"
-            f"     then '🔌 drive the simulator'\n"
+            f"     then '🔌 also drive the MuJoCo simulator'\n"
             f"  4. PINCH (thumb+index) to grab a hand; open your fingers to freeze it\n"
             f"  5. wrong/gray camera? choose another in the browser's site settings\n"
             f"     (Chrome: the camera icon in the address bar), then reload\n"

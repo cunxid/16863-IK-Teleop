@@ -4,7 +4,9 @@
   This file is the single source of teaching truth for the whole repository:
   every source file gets a walkthrough section here.
   The rule lives in AGENTS.md (The Lesson Rule); `uv run check-lesson` enforces it.
-  Self-contained: no external JS/CSS/images - open it in any browser, offline.
+  Self-contained text: no external JS/CSS/images in this document - open it in any
+  browser, offline. The embedded demos are same-repo iframes onto web/*.html; they
+  appear when the repo is served (`uv run serve-web`) and degrade to links otherwise.
 -->
 <html lang="en">
 <head>
@@ -43,6 +45,8 @@
   .box { border: 1px solid var(--line); border-left: 4px solid var(--accent);
          background: var(--soft); border-radius: 8px; padding: 0.7rem 1rem; margin: 1rem 0; }
   .box.try { border-left-color: var(--ok); }
+  .box.def { border-left-color: var(--accent); background: #f0f6ff; }
+  .box.def .tag { color: var(--accent); }
   .box.pitfall { border-left-color: var(--bad); }
   .box.note { border-left-color: var(--warn); }
   .box .tag { font-weight: 700; margin-right: 0.5em; }
@@ -57,25 +61,56 @@
          font-family: ui-monospace, monospace; }
   footer { margin-top: 4rem; color: var(--muted); font-size: 0.9rem;
            border-top: 1px solid var(--line); padding-top: 1rem; }
+  .eq { display: flex; align-items: center; gap: 1rem; margin: 1rem 0; }
+  .eq math { flex: 1; font-size: 1.12em; }
+  .eq .eqno { color: var(--muted); font-size: 0.92em; }
+  figure.fig { margin: 1.4rem 0; text-align: center; }
+  figure.fig svg { max-width: 100%; height: auto; }
+  figure.fig figcaption { font-size: 0.9rem; color: var(--muted); margin-top: 0.35rem; }
+  /* Embedded demos sit inline like figures: no frame, no inner scrollbar —
+     a script below sizes each iframe to its content. */
+  figure.demo { margin: 1.75rem 0; }
+  figure.demo iframe { display: block; width: 100%; height: 480px; border: 0;
+                       background: var(--bg); overflow: hidden; }
+  figure.demo figcaption { font-size: 0.9rem; color: var(--muted); margin-top: 0.5rem;
+                           border-top: 1px solid var(--line); padding-top: 0.4rem; }
+  figure.demo figcaption .tag { font-weight: 700; color: var(--ok); margin-right: 0.5em; }
+  details { border: 1px solid var(--line); border-radius: 8px; background: var(--soft);
+            padding: 0.5rem 1rem; margin: 0.75rem 0; }
+  details summary { cursor: pointer; }
+  details[open] { background: var(--bg); }
 </style>
 </head>
 <body>
 <main>
 
 <h1>Teleoperate a Humanoid's Upper Body with VR Controllers</h1>
-<p class="subtitle">The ik-teleop lesson · from an empty folder to "I move my hand,
-the robot follows" · written for students with no robotics background ·
-MuJoCo + differential inverse kinematics + WebXR</p>
+<p class="subtitle">Forward kinematics: given the joints, where is the hand?
+Inverse kinematics: given the hand, what should the joints be? · taught by
+teleoperating a humanoid in your browser</p>
 
-<p>This course walks you through <strong>building a VR teleoperation system that
-actually works</strong>: put on a PICO headset, squeeze the grip button on the
-controller, and the <strong>Booster K1</strong> humanoid's hands — in
-simulation, and later on the real machine — mirror your hand motion. More
-importantly, by the end you can explain why every line of code is the way it
-is. And because every robot-specific fact lives in one spec object, the system
-supports a second robot, the taller <strong>Booster T1</strong>, as a payoff
-you get almost for free (§2.5): every command in this lesson accepts
-<code>--robot-spec t1</code>.</p>
+<p id="motivation">Don't <em>solve</em> for the joint angles that put the
+hand at the target — <strong>track</strong> them: one small, damped step
+toward the target, sixty times a second, and feedback absorbs everything
+else. That one idea makes a moving hand no harder than a fixed one, needs no
+calibration, and never jumps. Here it is, live — a Booster K1 (four joints
+per arm, no wrists), drawing a figure-8:</p>
+
+<figure class="demo">
+<iframe scrolling="no" src="../web/05-trajectory-tracking.html" loading="lazy"
+        title="K1 trajectory tracking, live"></iframe>
+<figcaption><span class="tag">Demo</span> The system these notes build,
+running live — eqs (7.1)–(7.2) driving (5.1)–(5.9).
+<a href="../web/05-trajectory-tracking.html">Open full page</a>.</figcaption>
+</figure>
+
+<p>I hope your first reaction is that the motion looks effortless. Now look
+closer: the hands trail the cubes by a few millimeters, and they never quite
+catch up. That lag is not a flaw to be engineered away — it <strong>is the
+method</strong>, a proportional controller closing a fraction of the error
+every tick (6.1). Two rules run everything that follows: the target cubes are
+the only interface (sources write them, the IK reads them), and nothing ever
+jumps.</p>
 
 <svg class="pipeline" viewBox="0 0 980 240" role="img" aria-label="System pipeline diagram">
   <defs>
@@ -112,1084 +147,746 @@ you get almost for free (§2.5): every command in this lesson accepts
   </g>
 </svg>
 
-<p>The design philosophy is one sentence: <strong>the yellow cubes (mocap
-targets) are the only interface</strong>. The three input sources are just
-different ways of writing poses into the cubes; the IK only ever looks at the
-cubes, never at the sources; the sim viewer and the real robot both just
-consume the joint angles the IK produces. Every stage can be swapped and
-tested on its own.</p>
-
 <nav class="toc">
 <strong>Contents</strong>
-<ol start="0">
-  <li><a href="#s0">Map: what's in the repository</a></li>
-  <li><a href="#s1">Environment and project skeleton (uv)</a></li>
-  <li><a href="#s2">Meet MuJoCo and the robot model</a></li>
-  <li><a href="#s3">Quaternions and forward kinematics: where is the hand now?</a></li>
-  <li><a href="#s4">Targets = mocap cubes (and a mouse mode for free)</a></li>
-  <li><a href="#s5">Differential inverse kinematics: the heart of the project</a></li>
-  <li><a href="#s6">The simulation main loop: test-in-sim</a></li>
-  <li><a href="#s7">The first target source: a scripted figure-8</a></li>
-  <li><a href="#s8">VR: WebXR, coordinate frames, and the clutch</a></li>
-  <li><a href="#s9">Connecting a real robot: test-in-real and safety</a></li>
-  <li><a href="#s10">Exercises and further reading</a></li>
-  <li><a href="#s11">Interactive playgrounds: the whole system again, in your browser</a></li>
+<ol>
+  <li><a href="#s3">Forward kinematics: given the joints, where is the hand?</a></li>
+  <li><a href="#s4">One hand position, many arms</a></li>
+  <li><a href="#s5">Inverse kinematics: given the hand, what should the joints be?</a></li>
+  <li><a href="#s6">Stability of the loop</a></li>
+  <li><a href="#s7">A first target: the figure-8</a></li>
+  <li><a href="#s8">Coordinate frames and the clutch</a></li>
+  <li><a href="#s9">From simulation to a real robot</a></li>
+  <li><a href="#s10">Exercises and references</a></li>
+  <li><a href="#appendix">Appendix: the companion repository</a></li>
 </ol>
 </nav>
 
-<!-- ================================================================ s0 -->
-<h2 id="s0">§0 Map: what's in the repository</h2>
-
-<p>Every file maps to one section of this lesson. This table is also what
-<code>uv run check-lesson</code> verifies: <strong>change the code without
-updating the lesson and the check fails</strong> (the rule is in AGENTS.md).</p>
-
-<table>
-<tr><th>File</th><th>One-line job</th><th>Section</th></tr>
-<tr><td><code class="file">pyproject.toml</code></td><td>Project definition: deps, four command entry points, uv_build</td><td><a href="#s1">§1</a></td></tr>
-<tr><td><code class="file">src/teleop/tools/setup_assets.py</code></td><td>Download the robot models (K1, T1), install the scenes</td><td><a href="#s2">§2</a></td></tr>
-<tr><td><code class="file">assets/scene_teleop_k1.xml</code></td><td>K1 scene: robot + floor + two mocap target cubes</td><td><a href="#s2">§2</a>, <a href="#s4">§4</a></td></tr>
-<tr><td><code class="file">assets/scene_teleop_t1.xml</code></td><td>T1 scene: same pattern, taller framing</td><td><a href="#s2">§2.5</a></td></tr>
-<tr><td><code class="file">src/teleop/robot.py</code></td><td>Load model, resolve joint indices, read/write targets, reset; one RobotSpec per robot</td><td><a href="#s2">§2</a>, <a href="#s3">§3</a></td></tr>
-<tr><td><code class="file">src/teleop/quat.py</code></td><td>Quaternion helpers (the repo's only math library)</td><td><a href="#s3">§3</a></td></tr>
-<tr><td><code class="file">src/teleop/ik.py</code></td><td>Differential IK: pose error → joint velocities</td><td><a href="#s5">§5</a></td></tr>
-<tr><td><code class="file">src/teleop/run_sim.py</code></td><td><code>test-in-sim</code> entry point: a 4-line main loop</td><td><a href="#s6">§6</a></td></tr>
-<tr><td><code class="file">src/teleop/sources/trajectory.py</code></td><td>Trajectory source: lift the hands, draw a figure-8</td><td><a href="#s7">§7</a></td></tr>
-<tr><td><code class="file">src/teleop/mapping.py</code></td><td>XR→robot frame conversion + the clutch</td><td><a href="#s8">§8</a></td></tr>
-<tr><td><code class="file">src/teleop/sources/webxr/index.html</code></td><td>The page opened in the headset: read controllers, stream WebSocket</td><td><a href="#s8">§8</a></td></tr>
-<tr><td><code class="file">src/teleop/sources/pico.py</code></td><td>PC-side server: receive poses, run the clutch, emit targets</td><td><a href="#s8">§8</a></td></tr>
-<tr><td><code class="file">src/teleop/run_real.py</code></td><td><code>test-in-real</code> entry point: same brain + a real robot</td><td><a href="#s9">§9</a></td></tr>
-<tr><td><code class="file">src/teleop/real_robot.py</code></td><td>Hardware interface: DryRun default + robot factory</td><td><a href="#s9">§9</a></td></tr>
-<tr><td><code class="file">src/teleop/booster.py</code></td><td>The real Booster driver (K1 + T1): robot balances itself, we drive the arms</td><td><a href="#s9">§9</a></td></tr>
-<tr><td><code class="file">src/teleop/tools/check_lesson.py</code></td><td>The checker that keeps code and lesson in sync</td><td><a href="#s0">§0</a></td></tr>
-<tr><td><code class="file">src/teleop/tools/render_videos.py</code></td><td>Render demo MP4s offscreen (no display needed)</td><td><a href="#s6">§6</a></td></tr>
-<tr><td><code class="file">src/teleop/sources/webcam.py</code></td><td>Webcam source: the Pico bridge with a hand-tracking page (pinch = grip)</td><td><a href="#s11">§11</a></td></tr>
-<tr><td><code class="file">src/teleop/tools/export_chain.py</code></td><td>Measure the arm kinematics into web/chains/*.json (self-checked vs MuJoCo)</td><td><a href="#s11">§11</a></td></tr>
-<tr><td><code class="file">src/teleop/tools/serve_web.py</code></td><td>Local static server for the playgrounds and this lesson</td><td><a href="#s11">§11</a></td></tr>
-<tr><td><code class="file">web/</code> (5 pages + 7 js modules)</td><td>Interactive playgrounds: FK, differential IK, the measured arm, webcam teleop</td><td><a href="#s11">§11</a></td></tr>
-</table>
-
-<p>There is also <code>tests/</code> (headless unit tests, no viewer) and three
-<code>__init__.py</code> files with no teaching content.
-<code class="file">src/teleop/tools/check_lesson.py</code> itself is ~60 lines:
-it enumerates the files above and fails unless each path string appears in this
-HTML. Simple, blunt, effective — the worst failure mode of a teaching repo is
-docs and code telling different stories.</p>
-
-<!-- ================================================================ s1 -->
-<h2 id="s1">§1 Environment and project skeleton (uv)</h2>
-
-<p><strong>Goal:</strong> get it running. This repo is managed entirely by
-<a href="https://docs.astral.sh/uv/">uv</a> (Python version, virtualenv,
-dependencies, build, command entry points) — you never create a venv or
-pip-install anything by hand.</p>
-
-<pre><code># install uv first if you don't have it (Linux/macOS):
-curl -LsSf https://astral.sh/uv/install.sh | sh
-
-git clone &lt;this repo&gt; &amp;&amp; cd &lt;this repo&gt;
-uv sync             # read pyproject.toml + uv.lock, build the exact same env
-uv run setup-assets # download the robot model (§2 explains what it does)
-uv run test-in-sim  # a window opens: the robot lifts its hands, draws a figure-8 ✨</code></pre>
-
-<p>Open <code class="file">pyproject.toml</code> and look at three blocks:</p>
-
-<pre><code>dependencies = [
-    "mujoco&gt;=4.0",        # physics/kinematics engine + the viewer window
-    "numpy&gt;=2.0",         # vectors and matrices
-    "websockets&gt;=17,&lt;18", # the VR bridge of §8 (pinned: its API changed across majors)
-    "cryptography&gt;=44",   # the self-signed HTTPS certificate of §8
-]
-
-[project.optional-dependencies]  # hardware-only extra: `uv sync --extra real` (§9)
-real = ["booster_robotics_sdk_python&gt;=1.6.3 ; sys_platform == 'linux'"]
-
-[project.scripts]        # commands runnable as `uv run <name>`; right side is module:function
-test-in-sim  = "teleop.run_sim:main"
-test-in-real = "teleop.run_real:main"
-setup-assets = "teleop.tools.setup_assets:main"
-check-lesson = "teleop.tools.check_lesson:main"
-
-[build-system]           # uv's own build backend: src layout with zero config
-requires = ["uv_build&gt;=0.12,&lt;0.13"]
-build-backend = "uv_build"</code></pre>
-
-<div class="box note"><span class="tag">Convention</span>
-Only 4 core dependencies, and <code>websockets</code> / <code>cryptography</code> are
-imported lazily — only when you actually use the VR mode. In a teaching repo
-every dependency must be able to justify its existence. Booster's robot SDK
-(binary wheels, Linux-only, useless without a robot) is therefore an
-<em>optional extra</em>: nobody pays for it until §9, where
-<code>uv sync --extra real</code> pulls it in.
-<code>uv.lock</code> is committed to git: every student's <code>uv sync</code>
-resolves to identical versions.</div>
-
-<!-- ================================================================ s2 -->
-<h2 id="s2">§2 Meet MuJoCo and the robot model</h2>
-
-<h3>2.1 Where robots come from: URDF, MJCF, and our choice</h3>
-<p>A robot's "body file" (link sizes, joint axes, limits, display meshes) is
-usually a <strong>URDF</strong> (the ROS-world standard) or an
-<strong>MJCF</strong> (MuJoCo's own XML). Booster Robotics publishes both for
-its whole robot family in one official asset repository,
-<a href="https://github.com/BoosterRobotics/booster_assets">booster_assets</a>
-(BSD-3-Clause) — so the simulation drives <em>the same robot you deploy on</em>,
-no stand-in needed. We build the course around the <strong>K1</strong> and add
-its bigger sibling, the <strong>T1</strong>, in §2.5.</p>
-
-<p>We use the MJCF, <code>K1_22dof.xml</code>, and it's worth knowing why: MuJoCo
-<em>can</em> load the shipped URDF directly, but the URDF import silently drops
-the floating base joint (the robot gets welded to the world) and carries no
-actuators or keyframes — MJCF is simply the more complete description for
-MuJoCo work. The K1 in numbers: 0.95 m, ~19.7 kg, 22 actuated joints =
-2 head + 4 per arm + 6 per leg; <strong>no waist, no wrists, no hands</strong>.
-Hold onto that "4 per arm" — it reshapes the IK in §5.</p>
-
-<h3>2.2 Downloading the models: src/teleop/tools/setup_assets.py</h3>
-<p>~20 MB of mesh files per robot don't belong in git, so
-<code>uv run setup-assets</code> downloads them (all robots by default;
-<code>--robot k1</code> or <code>--robot t1</code> for just one). It uses git's
-sparse checkout to fetch only the folders we need, not Booster's other robots
-or motion data:</p>
-
-<pre><code>git clone --depth 1 --filter=blob:none --sparse https://github.com/BoosterRobotics/booster_assets.git
-git sparse-checkout set robots/K1 robots/T1   # just our robots (~20 MB each)</code></pre>
-
-<p>Which folders those are is <em>not</em> written in this tool — it reads them
-from the <code>RobotSpec</code> objects of 2.4 (<code>vendor_dir</code>,
-<code>model_file</code>), so teaching it about a new robot means touching
-robot.py only. Then it copies each robot's scene file
-(<code class="file">assets/scene_teleop_k1.xml</code>,
-<code class="file">assets/scene_teleop_t1.xml</code>)
-<strong>next to the vendor XML</strong> it includes. Why must it sit there? A
-classic MuJoCo trap:</p>
-
-<div class="box pitfall"><span class="tag">Pitfall!</span>
-Relative asset paths in MJCF (K1_22dof.xml says <code>meshdir="meshes/"</code>)
-resolve against the directory of the <strong>main XML file</strong> — the one
-you pass to <code>MjModel.from_xml_path</code> — not the file that was
-included. Include the robot from any other directory and every mesh path
-breaks. Hence: <em>the scene must live beside K1_22dof.xml</em>, and
-setup-assets copies it there for you. (Try it: copy the scene one directory up
-and load it — mesh after mesh fails to resolve.)</div>
-
-<h3>2.3 The scene file: assets/scene_teleop_k1.xml</h3>
-<p>Scene = robot + <strong>two mocap target cubes</strong> (the protagonists of
-§4). Unusually, Booster's K1_22dof.xml already ships a complete mini-scene of
-its own — a ground plane, a skybox, two lights — so our wrapper adds
-<em>only</em> what teleop needs:</p>
-
-<pre><code>&lt;mujoco model="k1_teleop"&gt;
-  &lt;include file="K1_22dof.xml"/&gt;           &lt;!-- the whole robot (+ its own floor/lights) --&gt;
-  &lt;worldbody&gt;
-    &lt;!-- Left-hand target (red). mocap="true": no joints, no physics;
-         its pose is whatever you write into it. --&gt;
-    &lt;body name="left_target" mocap="true" pos="0.2 0.2 0.6"&gt;
-      &lt;geom type="box" size="0.03 0.03 0.03" contype="0" conaffinity="0"
-            rgba="0.90 0.25 0.20 0.5"/&gt;
-    &lt;/body&gt;
-    &lt;!-- right_target (green) is identical --&gt;
-  &lt;/worldbody&gt;
-&lt;/mujoco&gt;</code></pre>
-
-<p><code>contype="0" conaffinity="0"</code> removes the cubes from all collision
-— they are a <em>visualization of intent</em>, not physical objects. The cubes
-are deliberately plain: the K1 tracks hand <em>position</em> only (§5), so a
-target orientation marker would just mislead.</p>
-
-<h3>2.4 Loading and indexing: src/teleop/robot.py</h3>
-<p>MuJoCo's world is two objects: <code>MjModel</code> (immutable: structure,
-limits, meshes) and <code>MjData</code> (changes every frame: joint angles
-<code>qpos</code>, world poses of every body). robot.py does three things:
-load, <strong>resolve names into numeric indices</strong>, and own the target
-read/write.</p>
-
-<p>Every robot-specific string is gathered into one <code>RobotSpec</code> —
-this is the entire secret of "swap robots by editing one place" (§2.5 cashes
-it in):</p>
-
-<pre><code>K1 = RobotSpec(
-    name="k1",
-    scene_file="booster_k1/scene_teleop.xml",   # our scene, after setup-assets installs it
-    scene_template="scene_teleop_k1.xml",       # ...and its source in assets/
-    vendor_dir="robots/K1",                     # where it lives in booster_assets (§2.2)
-    model_file="K1_22dof.xml",                  # the vendor MJCF the scene includes
-    base_joint="world_joint",
-    home_base_height=0.552,     # trunk height that puts the feet on the floor (measured)
-    home_joint_angles=(         # the model ships NO keyframe — we author home here
-        ("aaleft_shoulder_pitch_joint", -0.25),
-        ("left_shoulder_roll_joint", -1.40),
-        ("left_elbow_yaw_joint", -0.60),
-        # ... right side mirrors with opposite signs
-    ),
-    track_orientation=False,    # 4-DoF arms: position-only tracking (§5)
-    arms=(
-        ArmSpec(
-            name="left",
-            joint_names=("aaleft_shoulder_pitch_joint",  # vendor name, 'aa' and all
-                         "left_shoulder_roll_joint",
-                         "left_elbow_pitch_joint",       # forearm pronation
-                         "left_elbow_yaw_joint"),        # the actual elbow bend
-            ee_body="left_elbow_yaw_link",   # last arm body (forearm + hand cap)
-            ee_offset=(0.0, 0.18, 0.0),      # palm center: the forearm runs along +y
-            mocap_body="left_target",
-        ),
-        # right is mirrored (ee_offset y = -0.18, elbow bend sign flipped) ...
-    ),
-)</code></pre>
-
-<div class="box pitfall"><span class="tag">Pitfall! (names)</span>
-Two naming lessons hide in that spec. First: several K1 names carry a vendor
-<code>aa</code> prefix (<code>aaleft_shoulder_pitch_joint</code>,
-<code>aahead_yaw_joint</code>) — copy vendor names <strong>verbatim</strong>,
-oddities included; "fixing" them breaks every lookup. Second: names can lie
-about function. We measured it: on the K1, <code>elbow_pitch</code> spins the
-forearm about its own axis (pronation — the hand point doesn't move at all),
-while <code>elbow_yaw</code> is the actual elbow bend. Trust measurements, not
-names.</div>
-
-<div class="box note"><span class="tag">No keyframe?</span>
-Many vendor models ship a named home pose (a <code>&lt;keyframe&gt;</code>);
-the K1 doesn't, and its qpos=0 is a <em>flying T-pose</em> — arms straight out,
-feet 0.45 m above the floor. So <code>Robot.reset()</code> builds home by hand:
-drop the base to 0.552 m (feet exactly on the floor — measured), then apply the
-authored arm angles. Not every robot file is "batteries included".</div>
-
-<div class="box pitfall"><span class="tag">Pitfall! (indices)</span>
-<strong>A joint has TWO index spaces.</strong> The K1 has <code>nq=29</code>
-(length of qpos) but <code>nv=28</code> (velocity/jacobian space). Why the
-difference? The floating base takes 7 numbers in qpos (3 position + 4
-quaternion) but only 6 in velocity space (3 linear + 3 angular). So robot.py
-stores both <code>qpos_ids</code> (for reading/writing joint angles) and
-<code>dof_ids</code> (for slicing jacobian columns) per arm:
-<pre><code>qpos_ids = np.array([self.model.jnt_qposadr[j] for j in joint_ids])
-dof_ids  = np.array([self.model.jnt_dofadr[j]  for j in joint_ids])</code></pre>
-Mixing them up is <em>the</em> classic off-by-one bug in MuJoCo code.</div>
-
-<div class="box try"><span class="tag">Try it</span>
-<code>uv run setup-assets</code> prints nq/nv and both palm positions when it
-finishes. Then print all 23 joint names (1 free + 22 hinges) and find the 8
-that belong to the arms:
-<code>uv run python -c "import mujoco; m = mujoco.MjModel.from_xml_path('assets/booster_k1/K1_22dof.xml'); print([m.joint(i).name for i in range(m.njnt)])"</code></div>
-
-<h3>2.5 The payoff: a second robot, the Booster T1</h3>
-<p>Everything robot-specific sits in one spec — so let's prove it. The
-<strong>Booster T1</strong> is the K1's bigger sibling: 1.2 m, 23 joints —
-the K1's layout plus one <strong>waist yaw</strong> joint (which our teleop
-leaves alone, like the head and legs). Its arms are again 4-DoF with no
-wrists, so everything §5 says about the DoF budget carries over unchanged.
-Supporting it took exactly three things, and <em>zero</em> changes to the IK,
-the sources, or the main loops:</p>
-
-<ol>
-<li><strong>One <code>RobotSpec</code></strong> (<code>T1</code> in robot.py)
-    with freshly measured numbers: feet-on-floor trunk height 0.687 m (vs the
-    K1's 0.552), palm center 0.216 m along the forearm (vs 0.18), and the
-    same relaxed home pose — the sign conventions transfer verbatim.</li>
-<li><strong>One scene file</strong>,
-    <code class="file">assets/scene_teleop_t1.xml</code>: identical to the K1
-    scene except it includes <code>T1_23dof.xml</code> and raises the camera
-    framing for the taller robot.</li>
-<li><strong>One joint→motor table</strong> in the real driver (§9) — eight
-    entries.</li>
-</ol>
-
-<p>Measuring the spec is a half-hour of the same probing you did in the
-"Try it" above, and it re-confirmed both §2.4 naming pitfalls in new ways.
-The <code>aa</code> prefixes moved: the K1 writes
-<code>aaleft_shoulder_pitch_joint</code>, the T1 writes plain
-<code>left_shoulder_pitch_joint</code> — but keeps <code>aahead_yaw_joint</code>.
-(Copy vendor names verbatim; never assume two robots from the same vendor
-spell alike.) And the elbow lie is hereditary: on the T1 too,
-<code>elbow_pitch</code> is pure forearm pronation — rotate it by a full
-radian and the palm point moves <strong>0.0 mm</strong> (measured) — while
-<code>elbow_yaw</code> is the real bend. The T1 model also ships no keyframe,
-so its home pose is authored in the spec, exactly like the K1's.</p>
-
-<div class="box try"><span class="tag">Try it</span>
-<code>uv run test-in-sim --robot-spec t1</code> — the taller robot draws the
-same figure-8 (tracking error settles at 5–10 mm, same as the K1; the
-headless smoke test passes for both). Every entry point takes the flag:
-<code>test-in-sim</code>, <code>test-in-real</code>,
-<code>render-videos</code>; <code>setup-assets</code> calls it
-<code>--robot</code> and also accepts <code>all</code>. A third robot would
-follow the same recipe — spec, scene, driver table.</div>
-
 <!-- ================================================================ s3 -->
-<h2 id="s3">§3 Quaternions and forward kinematics: where is the hand now?</h2>
+<h2 id="s3">Forward kinematics: given the joints, where is the hand?</h2>
 
-<h3>3.1 Quaternions — the only four facts you need: src/teleop/quat.py</h3>
-<p>Orientation is represented by a unit quaternion — four numbers, no gimbal
-lock. The whole repo relies on exactly four facts:</p>
-<ol>
-<li><strong>The component order is wxyz (w first)</strong> — MuJoCo's
-    convention. WebXR and SciPy both use xyzw (w last)! §8 converts exactly
-    once, at the boundary.</li>
-<li><strong>Composition</strong> of two rotations is quaternion multiplication:
-    <code>quat.mul(q1, q2)</code> ≈ apply q2 first, then q1 (like the matrix
-    product R1·R2).</li>
-<li>The <strong>inverse</strong> of a unit quaternion is its conjugate:
-    <code>quat.conj(q)</code>, so mul(q, conj(q)) = identity.</li>
-<li>An <strong>orientation error</strong> can be compressed into one 3-vector
-    (axis × angle):</li>
-</ol>
+<p>An arm is a chain: each joint's frame is the previous frame times a
+joint-dependent transform, and the palm is a fixed offset in the last
+frame —</p>
 
-<pre><code>def error_world(q_target, q_current):
-    """Rotation vector (world frame, axis*angle, radians) taking q_current onto q_target.
+<div class="eq"><math display="block"><mrow>
+  <msub><mi>T</mi><mi>i</mi></msub><mo>=</mo>
+  <msub><mi>T</mi><mrow><mi>i</mi><mo>&#8722;</mo><mn>1</mn></mrow></msub>
+  <msub><mi>A</mi><mi>i</mi></msub><mo>(</mo><msub><mi>q</mi><mi>i</mi></msub><mo>)</mo>
+  <mo>,</mo><mspace width="1.2em"/>
+  <msub><mi>p</mi><mtext>palm</mtext></msub><mo>=</mo>
+  <msub><mi>p</mi><mtext>wrist</mtext></msub><mo>+</mo>
+  <msub><mi>R</mi><mtext>wrist</mtext></msub><mspace width="0.15em"/>
+  <msub><mi>r</mi><mtext>palm</mtext></msub>
+</mrow></math><span class="eqno">(3.1)</span></div>
 
-    Math: the world-frame error rotation is q_err = q_target ⊗ q_current⁻¹
-    (apply q_err *after* the current rotation and you land exactly on the
-    target); mju_quat2Vel is its log map (quaternion → rotation vector).
-    """
-    q_err = mul(q_target, conj(q_current))
-    out = np.empty(3)
-    mujoco.mju_quat2Vel(out, q_err, 1.0)
-    return out</code></pre>
+<p>Plug in the joint angles <i>q</i>, read off the hand position
+<i>p</i>(<i>q</i>): one line, one unique answer. On our humanoid each arm has
+four such joints, and <i>r</i><sub>palm</sub> = 0.18 m along the forearm,
+measured.</p>
 
-<p>That 3-vector is the "orientation error" input of §5's IK: spin at this
-angular velocity for one second and the orientation lands on target. All the
-arithmetic is delegated to MuJoCo's battle-tested <code>mju_*</code> C
-functions; we only wrap them so the rest of the code reads like plain math.</p>
+<figure class="fig">
+<svg viewBox="0 0 460 260" role="img" aria-label="Planar two-link arm: joint angles theta 1 and theta 2, end point p(q), dashed workspace arc">
+  <defs><marker id="farr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+    <path d="M0 0 L10 5 L0 10 z" fill="#57606a"/></marker></defs>
+  <g font-family="sans-serif" font-size="13">
+    <path d="M 280 200 A 200 200 0 0 0 80 0" fill="none" stroke="#d0d7de" stroke-dasharray="5 5"/>
+    <text x="300" y="150" fill="#57606a" font-size="12">workspace &#8467;&#8321;+&#8467;&#8322;</text>
+    <line x1="80" y1="200" x2="230" y2="200" stroke="#d0d7de" stroke-dasharray="4 4"/>
+    <line x1="80" y1="200" x2="164" y2="129" stroke="#54aeff" stroke-width="5" stroke-linecap="round"/>
+    <line x1="164" y1="129" x2="187" y2="42" stroke="#4ac26b" stroke-width="5" stroke-linecap="round"/>
+    <line x1="164" y1="129" x2="212" y2="89" stroke="#d0d7de" stroke-dasharray="4 4"/>
+    <circle cx="80" cy="200" r="7" fill="#f6f8fa" stroke="#57606a" stroke-width="2"/>
+    <circle cx="164" cy="129" r="6" fill="#f6f8fa" stroke="#57606a" stroke-width="2"/>
+    <circle cx="187" cy="42" r="5" fill="#cf222e"/>
+    <path d="M 120 200 A 40 40 0 0 0 113 172" fill="none" stroke="#57606a" marker-end="url(#farr)"/>
+    <text x="128" y="190" fill="#57606a">&#952;&#8321;</text>
+    <path d="M 194 104 A 39 39 0 0 0 184 93" fill="none" stroke="#57606a" marker-end="url(#farr)"/>
+    <text x="203" y="104" fill="#57606a">&#952;&#8322;</text>
+    <text x="106" y="158" fill="#0969da">&#8467;&#8321;</text>
+    <text x="156" y="86" fill="#1a7f37">&#8467;&#8322;</text>
+    <text x="197" y="34" fill="#cf222e">p(q) = f(q)</text>
+  </g>
+</svg>
+<figcaption>Figure 3.1 — FK on a planar 2-link arm: each link rotates by the
+<em>cumulative</em> angle; the reachable set is an annulus. The §4 demo is
+this figure, live.</figcaption>
+</figure>
 
-<h3>3.2 Forward kinematics: robot.ee_pose()</h3>
-<p><strong>Forward</strong> kinematics (FK): given joint angles, where is the
-hand? MuJoCo's <code>mj_forward(model, data)</code> computes the world pose of
-every body in one call. Our "palm pose" = the last arm body's pose, offset
-18 cm along the forearm (that body's ±y axis — measured from the hand mesh)
-to the palm center:</p>
+<p>Orientation gets its own bookkeeping: a unit quaternion, composed by
+multiplication, inverted by conjugation, and compared through the log map —
+which compresses an orientation error into a 3-vector (axis × angle):</p>
 
-<pre><code>def ee_pose(self, arm):
-    body = self.data.body(arm.ee_body_id)
-    rotation = body.xmat.reshape(3, 3)          # wrist's world rotation matrix
-    return Pose(body.xpos + rotation @ arm.ee_offset,  # origin + offset
-                body.xquat.copy())                     # orientation = wrist's</code></pre>
+<div class="eq"><math display="block"><mrow>
+  <mi>q</mi><mo>=</mo><mo>(</mo><mi>w</mi><mo>,</mo><mi>x</mi><mo>,</mo><mi>y</mi><mo>,</mo><mi>z</mi><mo>)</mo>
+  <mo>,</mo><mspace width="1.2em"/>
+  <mrow><mo>&#8214;</mo><mi>q</mi><mo>&#8214;</mo></mrow><mo>=</mo><mn>1</mn>
+</mrow></math><span class="eqno">(3.2)</span></div>
 
-<p><strong>Inverse</strong> kinematics is the other direction: given "where the
-hand should be", find the joint angles. FK has a unique answer computed in one
-line; IK generally has no closed-form answer — that's the central problem of
-this course, and it's §5.</p>
+<div class="eq"><math display="block"><mrow>
+  <mi>R</mi><mo>(</mo><msub><mi>q</mi><mn>1</mn></msub><mo>&#8855;</mo><msub><mi>q</mi><mn>2</mn></msub><mo>)</mo>
+  <mo>=</mo>
+  <mi>R</mi><mo>(</mo><msub><mi>q</mi><mn>1</mn></msub><mo>)</mo><mspace width="0.2em"/><mi>R</mi><mo>(</mo><msub><mi>q</mi><mn>2</mn></msub><mo>)</mo>
+  <mo>,</mo><mspace width="1.2em"/>
+  <msup><mi>q</mi><mrow><mo>&#8722;</mo><mn>1</mn></mrow></msup><mo>=</mo>
+  <mo>(</mo><mi>w</mi><mo>,</mo><mo>&#8722;</mo><mi>x</mi><mo>,</mo><mo>&#8722;</mo><mi>y</mi><mo>,</mo><mo>&#8722;</mo><mi>z</mi><mo>)</mo>
+</mrow></math><span class="eqno">(3.3)</span></div>
+
+<div class="eq"><math display="block"><mrow>
+  <mi>e</mi><mo>=</mo><mi>Log</mi><mo>(</mo>
+  <msup><mi>q</mi><mo>&#8727;</mo></msup><mo>&#8855;</mo>
+  <msup><mi>q</mi><mrow><mo>&#8722;</mo><mn>1</mn></mrow></msup>
+  <mo>)</mo><mo>&#8712;</mo><msup><mi mathvariant="double-struck">R</mi><mn>3</mn></msup>
+</mrow></math><span class="eqno">(3.4)</span></div>
 
 <!-- ================================================================ s4 -->
-<h2 id="s4">§4 Targets = mocap cubes (and a mouse mode for free)</h2>
+<h2 id="s4">One hand position, many arms</h2>
 
-<p>The red and green cubes from §2 are <strong>mocap bodies</strong>: no
-joints, no gravity, no collisions; their pose equals whatever you write into
-<code>data.mocap_pos</code> / <code>data.mocap_quat</code>. We decree:
-<em>"where the hands should be" exists only inside these two cubes.</em></p>
+<p>Before we try to invert anything, I want you to see what makes inversion
+interesting. Forward kinematics is a function: every <i>q</i> gives exactly
+one hand position. The reverse is not. Ask a two-link arm to put its hand at
+<i>p</i>, and the law of cosines hands you <em>two</em> answers:</p>
 
-<pre><code># The complete target read/write in robot.py (really, this is all of it):
-def target_pose(self, arm):              # read: the IK asks "where to?" every frame
-    return Pose(self.data.mocap_pos[arm.mocap_id].copy(),
-                self.data.mocap_quat[arm.mocap_id].copy())
+<div class="eq"><math display="block"><mrow>
+  <mo>cos</mo><msub><mi>&#952;</mi><mn>2</mn></msub><mo>=</mo>
+  <mfrac>
+    <mrow><msup><mrow><mo>&#8214;</mo><mi>p</mi><mo>&#8214;</mo></mrow><mn>2</mn></msup>
+      <mo>&#8722;</mo><msubsup><mi>&#8467;</mi><mn>1</mn><mn>2</mn></msubsup>
+      <mo>&#8722;</mo><msubsup><mi>&#8467;</mi><mn>2</mn><mn>2</mn></msubsup></mrow>
+    <mrow><mn>2</mn><msub><mi>&#8467;</mi><mn>1</mn></msub><msub><mi>&#8467;</mi><mn>2</mn></msub></mrow>
+  </mfrac>
+  <mo>,</mo><mspace width="1.2em"/>
+  <msub><mi>&#952;</mi><mn>2</mn></msub><mo>=</mo>
+  <mo>&#177;</mo><mo>arccos</mo><mo>(</mo><mo>&#8901;</mo><mo>)</mo>
+</mrow></math><span class="eqno">(4.1)</span></div>
 
-def set_target(self, arm, pose):         # write: a source says "go here" every frame
-    self.data.mocap_pos[arm.mocap_id] = pose.pos
-    self.data.mocap_quat[arm.mocap_id] = pose.quat</code></pre>
+<p>The ± is a real choice: <strong>elbow-down</strong> or
+<strong>elbow-up</strong> — two different arms, same hand. The shoulder then
+follows each choice:</p>
 
-<p>On <code>reset()</code> the cubes are parked exactly on the palms (target =
-current state, error = zero), so every mode starts with the robot perfectly
-still — <strong>nothing ever jumps</strong> is a principle that runs through
-the entire project.</p>
+<div class="eq"><math display="block"><mrow>
+  <msub><mi>&#952;</mi><mn>1</mn></msub><mo>=</mo>
+  <mi>atan2</mi><mo>(</mo><msub><mi>p</mi><mi>z</mi></msub><mo>,</mo><msub><mi>p</mi><mi>x</mi></msub><mo>)</mo>
+  <mo>&#8722;</mo>
+  <mi>atan2</mi><mo>(</mo>
+  <msub><mi>&#8467;</mi><mn>2</mn></msub><mo>sin</mo><msub><mi>&#952;</mi><mn>2</mn></msub>
+  <mo>,</mo><mspace width="0.3em"/>
+  <msub><mi>&#8467;</mi><mn>1</mn></msub><mo>+</mo><msub><mi>&#8467;</mi><mn>2</mn></msub><mo>cos</mo><msub><mi>&#952;</mi><mn>2</mn></msub>
+  <mo>)</mo>
+</mrow></math><span class="eqno">(4.2)</span></div>
 
-<h3>Mouse mode: the best code is no code</h3>
-<p>MuJoCo's interactive viewer natively supports dragging mocap bodies: select
-one, and every <code>viewer.sync()</code> writes your drag straight into
-<code>data.mocap_pos/quat</code>. (We checked the MuJoCo 4.0.1 C++ source,
-<code>simulate.cc</code>: in passive mode, sync applies
-<code>mjv_applyPerturbPose</code>, which writes only to mocap bodies.)
-So the "mouse mode" implementation is — nothing at all:</p>
+<p>Now add a third joint, and it gets worse in the most interesting way:
+three numbers in, two coordinates to hit — one to spare. The two discrete
+answers melt into a <em>continuum</em>: you can sweep the elbow through space
+while the hand stays pinned. This is <strong>redundancy</strong>, and the
+sweep is called <strong>self-motion</strong>. Its differential version is the
+statement the algorithm will actually use: the joint velocities that do not
+move the hand at all form the <strong>null space</strong></p>
 
-<pre><code># src/teleop/sources/__init__.py
-class MouseSource(TargetSource):
-    """The "do nothing" source, and that's the point: the viewer drags the
-    cubes for us, and the IK only ever looks at the cubes."""</code></pre>
+<div class="eq"><math display="block"><mrow>
+  <mi>N</mi><mo>(</mo><mi>J</mi><mo>)</mo><mo>=</mo>
+  <mo>{</mo><mover><mi>q</mi><mo>&#729;</mo></mover><mo>:</mo>
+  <mi>J</mi><mover><mi>q</mi><mo>&#729;</mo></mover><mo>=</mo><mn>0</mn><mo>}</mo>
+  <mo>,</mo><mspace width="1.2em"/>
+  <mi>dim</mi><mspace width="0.2em"/><mi>N</mi><mo>(</mo><mi>J</mi><mo>)</mo>
+  <mo>=</mo><mi>n</mi><mo>&#8722;</mo><mi>rank</mi><mspace width="0.2em"/><mi>J</mi>
+</mrow></math><span class="eqno">(4.3)</span></div>
 
-<div class="box try"><span class="tag">Try it</span>
-<code>uv run test-in-sim --source mouse</code>, then:
-<span class="kbd">double-click</span> the red cube to select it →
-<span class="kbd">Ctrl</span>+<span class="kbd">right-drag</span> to translate
-(add <span class="kbd">Shift</span> for the horizontal plane),
-<span class="kbd">Ctrl</span>+<span class="kbd">left-drag</span> to rotate.
-The arm chases it in real time. Congratulations — you are already
-"teleoperating"; the input device just happens to be a mouse. (Rotating a cube
-also works in the viewer, but the K1's position-only IK ignores it — §5
-explains why.)</div>
+<p>— the tangent direction of the self-motion. Hold onto the moral: multiple
+answers are not a nuisance to be eliminated, they are freedom to be
+<em>spent</em>. §5 spends it.</p>
+
+<figure class="demo">
+<iframe scrolling="no" src="../web/01-forward-kinematics.html" loading="lazy"
+        title="Forward kinematics playground"></iframe>
+<figcaption><span class="tag">Demo</span> Drag the joint sliders — this is
+(3.1), live, with the workspace annulus. Then pin a ghost and reach its hand
+a second way: the two arms of (4.1), elbow-up and elbow-down. Enable the
+third link and you can sweep the whole self-motion continuum of (4.3).
+<a href="../web/01-forward-kinematics.html">Open full page</a>.</figcaption>
+</figure>
 
 <!-- ================================================================ s5 -->
-<h2 id="s5">§5 Differential inverse kinematics: the heart of the project (src/teleop/ik.py)</h2>
+<h2 id="s5">Inverse kinematics: given the hand, what should the joints be?</h2>
 
-<p>IK answers: "the hand is here, the target is there — <strong>how should each
-joint turn</strong>?" We never solve for a final configuration. Instead, 60
-times a second, we answer a much smaller question:</p>
+<p>For our spatial arm there is no formula like (4.1) — and the target is a
+moving one, so even a perfect formula would be answering a stale question. We
+never solve. The target <i>p</i><sup>∗</sup> lives in two target cubes
+(sources write them, the IK reads them; on reset they park on the palms, so
+the error starts at zero), and 60 times a second we take <strong>one velocity
+step</strong> toward it. First, turn the error into a desired hand velocity
+with a proportional gain:</p>
 
-<div class="box"><span class="tag">Idea</span>
-Find a <strong>joint velocity</strong> dq that nudges the hand toward the
-target; take one small step; look again; repeat. Target moving? Doesn't matter
-— we re-aim every frame, so tracking a moving VR controller comes for free.
-This is <strong>differential IK</strong>, and it is the industry-standard
-approach for VR teleoperation.</div>
+<div class="eq"><math display="block"><mrow>
+  <msup><mi>v</mi><mo>&#8727;</mo></msup><mo>=</mo>
+  <msub><mi>k</mi><mi>p</mi></msub>
+  <mo>(</mo><msup><mi>p</mi><mo>&#8727;</mo></msup><mo>&#8722;</mo><mi>p</mi><mo>)</mo>
+  <mo>,</mo><mspace width="1.2em"/>
+  <msub><mi>k</mi><mi>p</mi></msub><mo>=</mo><mn>12</mn><mspace width="0.3em"/><msup><mtext>s</mtext><mrow><mo>&#8722;</mo><mn>1</mn></mrow></msup>
+</mrow></math><span class="eqno">(5.1)</span></div>
 
-<h3>5.1 Error → desired velocity</h3>
-<pre><code>twist = settings.pos_gain * (target.pos - current.pos)   # position error × gain</code></pre>
-<p>Gains have units of 1/second: "close this fraction of the error per second".
-pos_gain=12 means the hand rushes at 12 × error — the smaller the error, the
-gentler the motion. Smoothing is built in.</p>
+<p>The gain's unit is 1/s: "close this fraction of the error per second". Why
+does a <em>velocity</em> question help with a <em>position</em> problem?
+Because the FK map <i>p</i>(<i>q</i>) of (3.1) is nonlinear in <i>q</i>
+(products of sines and cosines) but differentiable — so locally it is as good
+as linear. Taylor-expand it:</p>
 
-<div class="box pitfall"><span class="tag">The DoF budget (why position only)</span>
-A full pose is <strong>6</strong> numbers: 3 position + 3 orientation. Tracking
-both therefore needs at least 6 joints per arm. The K1 and the T1 both have
-<strong>4</strong> —
-and one of them (elbow_pitch, the pronation) spins the forearm about its own
-axis, so it cannot move the hand point at all: effectively 3 positional DoF +
-1 spare. Orientation is simply not in the budget; asking for it anyway makes
-the solver trade away position accuracy chasing the impossible. Hence
-<code>track_orientation=False</code> in the spec: the error is 3-D, the
-jacobian keeps only its position rows, and the hand's orientation is whatever
-the arm geometry implies. (ik.py retains the full 6-D path — plug in a robot
-with ≥ 6-DoF arms, flip the flag, and orientation tracking lights up. The
-orientation error math lives in <code>quat.error_world</code>, §3.)</div>
+<div class="eq"><math display="block"><mrow>
+  <mi>p</mi><mo>(</mo><mi>q</mi><mo>+</mo><mi>&#948;</mi><mi>q</mi><mo>)</mo>
+  <mo>=</mo>
+  <mi>p</mi><mo>(</mo><mi>q</mi><mo>)</mo>
+  <mo>+</mo>
+  <mi>J</mi><mo>(</mo><mi>q</mi><mo>)</mo><mspace width="0.15em"/><mi>&#948;</mi><mi>q</mi>
+  <mo>+</mo>
+  <mi>O</mi><mo>(</mo><msup><mrow><mo>&#8214;</mo><mi>&#948;</mi><mi>q</mi><mo>&#8214;</mo></mrow><mn>2</mn></msup><mo>)</mo>
+  <mo>,</mo><mspace width="1.2em"/>
+  <msub><mi>J</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo>=</mo>
+  <mfrac><mrow><mo>&#8706;</mo><msub><mi>p</mi><mi>i</mi></msub></mrow><mrow><mo>&#8706;</mo><msub><mi>q</mi><mi>j</mi></msub></mrow></mfrac>
+  <mo>,</mo><mspace width="1.2em"/>
+  <mi>J</mi><mo>&#8712;</mo><msup><mi mathvariant="double-struck">R</mi><mrow><mn>3</mn><mo>&#215;</mo><mn>4</mn></mrow></msup>
+</mrow></math><span class="eqno">(5.2)</span></div>
 
-<h3>5.2 The jacobian: the bridge between joint and hand velocity</h3>
-<p>The <strong>jacobian J</strong> answers "if each joint turned at 1 rad/s,
-how would the hand move?": hand velocity = J · joint velocities. MuJoCo
-hands it to us:</p>
-<pre><code>jacp = np.zeros((3, model.nv)); jacr = np.zeros((3, model.nv))
-mujoco.mj_jac(model, data, jacp, jacr, current.pos, arm.ee_body_id)  # taken at the palm point
-jac = jacp[:, arm.dof_ids]   # position rows only; this arm's 4 columns → 3×4</code></pre>
-<p>Note the column slice uses <code>dof_ids</code> (the §2 pitfall): jacobians
-live in nv space. And you can <em>see</em> the pronation fact in this matrix:
-the elbow_pitch column is ≈ 0 — that joint moves nothing the position task
-cares about, which is exactly why 5.4 hands it to the posture objective.</p>
+<p>The matrix of partial derivatives <i>J</i> is the <strong>jacobian</strong>;
+divide (5.2) by Δ<i>t</i> and the first-order term reads
+<i>ṗ</i> = <i>J</i>(<i>q</i>)<i>q̇</i> — joint velocities map
+<em>linearly</em> to hand velocity, as long as the step stays small. That is
+the entire trick of differential IK: take small steps, and every step is a
+linear-algebra problem. Count dimensions before solving it: a full pose is
+<i>m</i> = 6 numbers, each arm has <i>n</i> = 4 joints, one of which cannot
+move the hand point — rank <i>J</i> &lt; 6 <em>everywhere</em>, so we track
+position only, <i>m</i> = 3 (flip "also track orientation" in the 3D demo
+below and watch the 6-D version fail).</p>
 
-<h3>5.3 Damped least squares (DLS): inverting without drama</h3>
-<p>We want J·dq = twist. J isn't square (3×4), and naive "division" explodes
-near a <strong>singularity</strong> (e.g. a fully stretched arm): some
-directions of hand motion become impossible, and forcing them demands infinite
-joint speed. The fix is a little damping λ in the inversion:</p>
-<pre><code># dq = Jᵀ (J Jᵀ + λ² I)⁻¹ · twist      — textbook name: damped least squares
-jjt = jac @ jac.T
-jjt[np.diag_indices_from(jjt)] += settings.damping ** 2
-dq = jac.T @ np.linalg.solve(jjt, twist)</code></pre>
-<p>Intuition for λ: accuracy traded for stability. λ=0 is the exact
-least-squares solution (dangerous); large λ is sluggish everywhere. We use 0.05.</p>
+<p>Each revolute joint's column has a closed geometric form — axis
+<i>a<sub>j</sub></i> through point <i>o<sub>j</sub></i>, crossed with the
+lever to the palm:</p>
 
-<h3>5.4 The nullspace: where the spare freedom goes</h3>
-<p>Four joints chasing a 3-D point leaves one degree of freedom spare — on the
-K1 it is essentially the forearm pronation (5.2 showed its jacobian column is
-≈ 0). Left unmanaged, spare joints slowly drift somewhere awkward. We spend
-the spare freedom on "gently pull toward a comfortable home posture" — but it
-must be <strong>projected into the nullspace</strong> (the directions where
-J·dq = 0), guaranteed invisible to the hand:</p>
-<pre><code>dq_posture = settings.posture_gain * (arm.q_home - data.qpos[arm.qpos_ids])
-dq += dq_posture - np.linalg.pinv(jac) @ (jac @ dq_posture)   # (I − J⁺J)·dq_posture</code></pre>
+<div class="eq"><math display="block"><mrow>
+  <msub><mi>j</mi><mi>j</mi></msub><mo>=</mo>
+  <msub><mi>a</mi><mi>j</mi></msub><mo>&#215;</mo>
+  <mo>(</mo><mi>p</mi><mo>&#8722;</mo><msub><mi>o</mi><mi>j</mi></msub><mo>)</mo>
+</mrow></math><span class="eqno">(5.3)</span></div>
 
-<div class="box pitfall"><span class="tag">Pitfall! (measured war story #1)</span>
-The projection must use the <strong>exact pseudo-inverse</strong>
-<code>np.linalg.pinv(jac)</code>. It is tempting to reuse the damped inverse
-from 5.3 — but the damping makes the projector <em>leak</em> posture motion
-into task space, which fights the tracking and parks the hand short of the
-target forever. Measured on the K1's static-reach test: <strong>0.33 mm</strong>
-steady-state error with the damped projector vs <strong>0.00 mm</strong> with
-the exact one — and the leak grows with the damping and the task dimension
-(on a 7-DoF arm tracking a full 6-D pose we measured it at over a
-centimeter). A steady-state error that no amount of waiting fixes is the
-signature of this bug. Reproduce it: swap the line above for
-<code>jac.T @ np.linalg.solve(jjt, jac @ dq_posture)</code> and rerun the §5
-"Try it" experiment.</div>
+<figure class="fig">
+<svg viewBox="0 0 460 220" role="img" aria-label="Jacobian column geometry: joint axis out of the page, lever arm to the palm, column vector perpendicular to the lever">
+  <defs><marker id="jarr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+    <path d="M0 0 L10 5 L0 10 z" fill="#cf222e"/></marker>
+  <marker id="garr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+    <path d="M0 0 L10 5 L0 10 z" fill="#57606a"/></marker></defs>
+  <g font-family="sans-serif" font-size="13">
+    <path d="M 348 170 A 228 228 0 0 1 348 -10" fill="none" stroke="#d0d7de" stroke-dasharray="5 5"/>
+    <circle cx="120" cy="170" r="10" fill="#f6f8fa" stroke="#57606a" stroke-width="2"/>
+    <circle cx="120" cy="170" r="2.5" fill="#57606a"/>
+    <text x="96" y="201" fill="#57606a">a&#8345; (axis &#8857; out of page)</text>
+    <line x1="132" y1="165" x2="326" y2="82" stroke="#57606a" stroke-dasharray="4 4" marker-end="url(#garr)"/>
+    <text x="200" y="112" fill="#57606a">p &#8722; o&#8345;</text>
+    <circle cx="334" cy="78" r="5" fill="#cf222e"/>
+    <text x="344" y="72" fill="#cf222e">p (palm)</text>
+    <line x1="334" y1="78" x2="300" y2="6" stroke="#cf222e" stroke-width="2.5" marker-end="url(#jarr)"/>
+    <text x="252" y="22" fill="#cf222e">j&#8345; = a&#8345; &#215; (p &#8722; o&#8345;)</text>
+  </g>
+</svg>
+<figcaption>Figure 5.1 — eq (5.3): a joint's column is perpendicular to the
+lever arm, with magnitude = lever length. An axis <em>through</em> the palm
+(the K1's pronation) gives a zero lever ⇒ a ≈ 0 column.</figcaption>
+</figure>
 
-<div class="box pitfall"><span class="tag">Pitfall! (measured war story #2)</span>
-At home the K1's arms hang near the <strong>bottom of their workspace</strong>,
-close to singular — some motion directions are nearly impossible there and
-tracking turns sluggish. We measured the figure-8's worst-case error for a
-sweep of working-center heights: centered only 10 cm above home it is
-<strong>30.5 mm</strong>; lifted 14 cm, 24.6 mm; lifted 18 cm (where §7 puts
-it), <strong>9.9 mm</strong>. Same solver, three-times-better tracking — that
-is why the trajectory <em>lifts the hands to the chest first</em>: designing
-good targets matters as much as a good solver.</div>
+<p>Now invert. We want <i>J</i> <i>q̇</i> = <i>v</i><sup>∗</sup>: 3 equations,
+4 unknowns — an <em>underdetermined</em> linear system with infinitely many
+solutions when one exists, and none when <i>v</i><sup>∗</sup> leaves the range
+of <i>J</i>. Least squares handles both cases at once. And one more
+pathology: near a <strong>singularity</strong> (a stretched arm) a singular
+value σ → 0, so an exact solution demands joint speed ∝ 1/σ → ∞. The classical
+fix is <strong>Tikhonov regularization</strong> (ridge regression): penalize
+the solution's size alongside the residual —</p>
 
-<h3>5.5 Finishing touches: speed cap, limits, integration</h3>
-<pre><code>peak = float(np.max(np.abs(dq)))
-if peak &gt; settings.max_joint_vel:          # uniform scale-down (keeps the hand's direction)
-    dq *= settings.max_joint_vel / peak
-...
-q = robot.data.qpos[arm.qpos_ids] + dq * dt            # integrate one small step
-robot.data.qpos[arm.qpos_ids] = np.clip(q, arm.joint_min, arm.joint_max)</code></pre>
-<p>The speed cap protects real motors (§9 reuses it directly); limits are
-hard-clipped with <code>np.clip</code>. The two arms share no joints, so each
-solves its own little 3×4 problem — simpler code, simpler mental model.</p>
+<div class="eq"><math display="block"><mrow>
+  <msup><mover><mi>q</mi><mo>&#729;</mo></mover><mo>&#8727;</mo></msup>
+  <mo>=</mo>
+  <munder><mi>argmin</mi><mover><mi>q</mi><mo>&#729;</mo></mover></munder>
+  <mrow>
+  <msup><mrow><mo>&#8214;</mo><mi>J</mi><mover><mi>q</mi><mo>&#729;</mo></mover><mo>&#8722;</mo><msup><mi>v</mi><mo>&#8727;</mo></msup><mo>&#8214;</mo></mrow><mn>2</mn></msup>
+  <mo>+</mo>
+  <msup><mi>&#955;</mi><mn>2</mn></msup>
+  <msup><mrow><mo>&#8214;</mo><mover><mi>q</mi><mo>&#729;</mo></mover><mo>&#8214;</mo></mrow><mn>2</mn></msup>
+  </mrow>
+</mrow></math><span class="eqno">(5.4)</span></div>
 
-<div class="box try"><span class="tag">Try it</span>
-① Set <code>IKSettings.damping</code> to 0.5 and run
-<code>uv run test-in-sim</code> — feel the sluggishness everywhere. Then 0.001,
-and drag the mouse target far out of reach — watch the jitter.
-② Set <code>posture_gain</code> to 0 and draw figure-8s for a while — watch the
-elbow wander. ③ <code>uv run pytest tests/test_ik.py -v</code>: five
-convergence tests are this chapter's "proof".</div>
+<p>The objective is a convex quadratic, so the minimum is where its gradient
+vanishes: 2<i>J</i><sup>T</sup>(<i>J</i><i>q̇</i> − <i>v</i><sup>∗</sup>) +
+2λ²<i>q̇</i> = 0. Collect terms — the regularized <strong>normal
+equations</strong> — and solve:</p>
+
+<div class="eq"><math display="block"><mrow>
+  <mo>(</mo><msup><mi>J</mi><mi>T</mi></msup><mi>J</mi><mo>+</mo><msup><mi>&#955;</mi><mn>2</mn></msup><mi>I</mi><mo>)</mo>
+  <msup><mover><mi>q</mi><mo>&#729;</mo></mover><mo>&#8727;</mo></msup>
+  <mo>=</mo>
+  <msup><mi>J</mi><mi>T</mi></msup><msup><mi>v</mi><mo>&#8727;</mo></msup>
+  <mspace width="1.2em"/><mo>&#8658;</mo><mspace width="1.2em"/>
+  <msup><mover><mi>q</mi><mo>&#729;</mo></mover><mo>&#8727;</mo></msup>
+  <mo>=</mo>
+  <msup><mi>J</mi><mi>T</mi></msup>
+  <msup><mrow><mo>(</mo><mi>J</mi><msup><mi>J</mi><mi>T</mi></msup><mo>+</mo><msup><mi>&#955;</mi><mn>2</mn></msup><mi>I</mi><mo>)</mo></mrow><mrow><mo>&#8722;</mo><mn>1</mn></mrow></msup>
+  <msup><mi>v</mi><mo>&#8727;</mo></msup>
+</mrow></math><span class="eqno">(5.5)</span></div>
+
+<p>(the two forms are equal — the second inverts a 3×3 instead of a 4×4).
+This is <strong>damped least squares</strong>. What λ buys is clearest
+through the singular value decomposition
+<i>J</i> = <i>U</i>Σ<i>V</i><sup>T</sup>: substituting it into (5.5), the
+solution treats each singular direction independently,</p>
+
+<div class="eq"><math display="block"><mrow>
+  <msup><mover><mi>q</mi><mo>&#729;</mo></mover><mo>&#8727;</mo></msup>
+  <mo>=</mo>
+  <munderover><mo>&#8721;</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mn>3</mn></munderover>
+  <mfrac><msub><mi>&#963;</mi><mi>i</mi></msub>
+    <mrow><msubsup><mi>&#963;</mi><mi>i</mi><mn>2</mn></msubsup><mo>+</mo><msup><mi>&#955;</mi><mn>2</mn></msup></mrow></mfrac>
+  <mo>(</mo><msubsup><mi>u</mi><mi>i</mi><mi>T</mi></msubsup><msup><mi>v</mi><mo>&#8727;</mo></msup><mo>)</mo>
+  <mspace width="0.15em"/><msub><mi>v</mi><mi>i</mi></msub>
+</mrow></math><span class="eqno">(5.6)</span></div>
+
+<p>With λ = 0 the factor is 1/σ<sub>i</sub> — that is the
+<strong>pseudoinverse</strong> <i>J</i><sup>+</sup>, and it blows up exactly
+at the singularity. With λ &gt; 0 the factor peaks at 1/(2λ) when
+σ = λ and falls off on both sides: strong directions pass through almost
+untouched (σ ≫ λ), near-singular directions are gently switched off instead
+of amplified (σ ≪ λ). λ = 0.05 trades a little accuracy for stability.</p>
+
+<p>One question remains: what happened to §4's spare freedom? By (4.3), with
+rank 3 and <i>n</i> = 4 joints, the self-motion here is one-dimensional
+(Figure 5.1's ≈ 0 column points along it). Least squares quietly made the
+elbow-up/elbow-down choice for us — (5.5) returns the <em>minimum-norm</em>
+answer, with zero self-motion in it — but "zero" means <em>unmanaged</em>:
+left alone, the free dimension drifts wherever noise pushes it. Better to
+spend it on purpose. The orthogonal projector onto <i>N</i>(<i>J</i>) is</p>
+
+<div class="eq"><math display="block"><mrow>
+  <mi>P</mi><mo>=</mo>
+  <mi>I</mi><mo>&#8722;</mo><msup><mi>J</mi><mo>+</mo></msup><mi>J</mi>
+  <mo>,</mo><mspace width="1.2em"/>
+  <mi>J</mi><mi>P</mi><mo>=</mo><mn>0</mn>
+  <mo>,</mo><mspace width="1.2em"/>
+  <msup><mi>P</mi><mn>2</mn></msup><mo>=</mo><mi>P</mi><mo>=</mo><msup><mi>P</mi><mi>T</mi></msup>
+</mrow></math><span class="eqno">(5.7)</span></div>
+
+<p>so <em>anything</em> pushed through <i>P</i> is invisible to the hand
+(<i>J</i><i>P</i><i>z</i> = 0 for every <i>z</i>). We spend the free
+dimension pulling toward the home posture — of all the arms in §4's
+continuum that reach the target, prefer the one that looks most like a
+relaxed robot:</p>
+
+<div class="eq"><math display="block"><mrow>
+  <mover><mi>q</mi><mo>&#729;</mo></mover><mo>&#8592;</mo>
+  <msup><mover><mi>q</mi><mo>&#729;</mo></mover><mo>&#8727;</mo></msup>
+  <mo>+</mo>
+  <mi>P</mi>
+  <mspace width="0.15em"/>
+  <msub><mi>k</mi><mi>q</mi></msub>
+  <mo>(</mo><msub><mi>q</mi><mtext>home</mtext></msub><mo>&#8722;</mo><mi>q</mi><mo>)</mo>
+</mrow></math><span class="eqno">(5.8)</span></div>
+
+<p>One subtlety, found by measurement: <i>P</i> must be built from the
+<em>exact</em> <i>J</i><sup>+</sup> (λ = 0 in (5.6)), not the damped inverse —
+damping breaks <i>J</i><i>P</i> = 0, and the leak shows up as steady-state
+tracking error (0.33 mm vs 0.00 mm, measured). Finally cap the joint speed
+(uniformly, preserving the hand's direction), take one Euler step, and
+hard-clip to the joint limits:</p>
+
+<div class="eq"><math display="block"><mrow>
+  <mi>q</mi><mo>&#8592;</mo>
+  <mi>clip</mi><mo>(</mo>
+  <mi>q</mi><mo>+</mo><mover><mi>q</mi><mo>&#729;</mo></mover><mspace width="0.15em"/><mi>&#916;</mi><mi>t</mi>
+  <mo>,</mo><mspace width="0.5em"/>
+  <msub><mi>q</mi><mtext>min</mtext></msub><mo>,</mo><msub><mi>q</mi><mtext>max</mtext></msub>
+  <mo>)</mo>
+  <mo>,</mo><mspace width="1.2em"/>
+  <mo>max</mo><mo>|</mo><mover><mi>q</mi><mo>&#729;</mo></mover><mo>|</mo>
+  <mo>&#8804;</mo><mn>4</mn><mspace width="0.3em"/><mtext>rad/s</mtext>
+</mrow></math><span class="eqno">(5.9)</span></div>
+
+<p>That is the whole algorithm: (5.1)–(5.9), once per arm per frame.</p>
+
+<figure class="demo">
+<iframe scrolling="no" src="../web/02-differential-ik.html" loading="lazy"
+        title="Differential IK playground"></iframe>
+<figcaption><span class="tag">Demo</span> Differential IK, live: drag the
+target and watch (5.5) chase it — error vector, jacobian columns and
+<i>q̇</i> drawn every frame. Slide λ to ≈ 0 near a stretched arm (jitter), or
+the posture gain to 0 (the elbow wanders).
+<a href="../web/02-differential-ik.html">Open full page</a>.</figcaption>
+</figure>
 
 <!-- ================================================================ s6 -->
-<h2 id="s6">§6 The simulation main loop: test-in-sim (src/teleop/run_sim.py)</h2>
+<h2 id="s6">Stability of the loop</h2>
 
-<p>Everything is in place; the main loop has exactly 4 lines of real work,
-60 times per second:</p>
+<p>The loop is one IK step (5.1)–(5.9) per frame, pure kinematics — no
+physics, no motor gains, the robot can never fall (real dynamics is
+exercise 4). How hard can the gain push? Substituting (5.1) and (5.5) near
+the target, each tick multiplies the tracking error by a constant factor:</p>
 
-<pre><code>targets = source.get_targets(t)   # 1. ask the source: where should the hands go? (None = no opinion)
-if targets is not None:
-    robot.set_targets(targets)    # 2. write into the mocap cubes
-errors = ik.step(robot, dt)       # 3. each arm takes one small step toward its cube
-viewer.sync()                     # 4. draw (and apply your mouse drags to the mocap cubes)</code></pre>
+<div class="eq"><math display="block"><mrow>
+  <msub><mi>e</mi><mrow><mi>k</mi><mo>+</mo><mn>1</mn></mrow></msub>
+  <mo>=</mo>
+  <mo>(</mo><mn>1</mn><mo>&#8722;</mo><msub><mi>k</mi><mi>p</mi></msub><mi>&#916;</mi><mi>t</mi><mo>)</mo>
+  <mspace width="0.15em"/><msub><mi>e</mi><mi>k</mi></msub>
+  <mspace width="1.2em"/><mo>&#8658;</mo><mspace width="1.2em"/>
+  <mtext>stable&#160;iff&#160;</mtext>
+  <mn>0</mn><mo>&lt;</mo><msub><mi>k</mi><mi>p</mi></msub><mi>&#916;</mi><mi>t</mi><mo>&lt;</mo><mn>2</mn>
+</mrow></math><span class="eqno">(6.1)</span></div>
 
-<div class="box note"><span class="tag">Important</span>
-We never call <code>mj_step</code> (physics integration)! This is <strong>pure
-kinematics</strong> — a puppet show: the IK writes joint angles directly and
-<code>mj_forward</code> merely converts them into world poses. Benefits: the
-robot can never fall over, there are no motor gains to tune, and the first run
-never ends in frustration. Want real physics? Exercise 5 in §10 shows how to
-switch to position actuators + <code>mj_step</code>.</div>
+<figure class="fig">
+<svg viewBox="0 0 560 230" role="img" aria-label="Error versus tick for three values of gain times dt: 0.2 decays, 1.5 decays with alternating sign, 2.4 diverges oscillating">
+  <g font-family="sans-serif" font-size="12">
+    <line x1="45" y1="115" x2="540" y2="115" stroke="#d0d7de"/>
+    <line x1="45" y1="15" x2="45" y2="215" stroke="#d0d7de"/>
+    <text x="48" y="28" fill="#57606a">e&#8342;</text>
+    <text x="520" y="130" fill="#57606a">k</text>
+    <polyline fill="none" stroke="#1a7f37" stroke-width="2.5"
+      points="60,55 125,67 190,77 255,84 320,90 385,95 450,99 515,102"/>
+    <text x="440" y="88" fill="#1a7f37">k&#8346;&#916;t = 0.2</text>
+    <polyline fill="none" stroke="#0969da" stroke-width="2"
+      points="60,55 125,145 190,100 255,123 320,111 385,117 450,114 515,116"/>
+    <text x="150" y="160" fill="#0969da">k&#8346;&#916;t = 1.5</text>
+    <polyline fill="none" stroke="#cf222e" stroke-width="2" stroke-dasharray="6 3"
+      points="60,55 125,199 190,-3 255,215 320,10 385,220"/>
+    <text x="250" y="30" fill="#cf222e">k&#8346;&#916;t = 2.4 (diverges)</text>
+  </g>
+</svg>
+<figcaption>Figure 6.1 — eq (6.1), per-tick error. At 60 Hz,
+k<sub>p</sub>Δt = 0.2: smooth decay. Beyond 1: alternating but converging.
+Beyond 2: a growing oscillation — the exact instability §9's rate gate refuses
+to stream to a robot.</figcaption>
+</figure>
 
-<p>The rest of the file is periphery: <code>argparse</code> picks the source
-(<code>--source trajectory|mouse|pico</code>), a 60 Hz pacing loop (sleep off
-whatever time is left after the work), a tracking-error printout every 2
-seconds, and the <code>--headless</code> mode — run N seconds without a window
-and exit non-zero if the final error exceeds 30 mm. That mode is the
-end-to-end smoke test for CI/servers, and your fastest alarm when you break
-the IK.</p>
-
-<div class="box note"><span class="tag">Platform note</span>
-On <strong>macOS</strong>, MuJoCo's interactive viewer must run under Apple's
-<code>mjpython</code> launcher: <code>uv run mjpython -m teleop.run_sim</code>.
-run_sim detects the situation and tells you; <code>--headless</code> (and all
-tests) work under plain Python everywhere.</div>
-
-<div class="box try"><span class="tag">Try it</span>
-<code>uv run test-in-sim --headless --duration 15</code>: watch the error fall
-to 5–10 mm while drawing the 8. Then deliberately set <code>pos_gain</code> to
-1 and watch it FAIL.</div>
-
-<p>No display at all (a remote server, CI)? You can still <em>watch</em> the
-robot: <code>uv run render-videos</code>
-(<code class="file">src/teleop/tools/render_videos.py</code>) runs the same
-loop against MuJoCo's offscreen renderer and writes three MP4s into
-<code>video/</code>, named after the robot
-(<code>--robot-spec</code>; e.g. <code>k1_01_figure8.mp4</code>,
-<code>t1_01_figure8.mp4</code>) — the figure-8 demo, a scripted fake-headset
-clip that makes the clutch visible (a controller sphere flies away while the
-robot holds still), and a workspace-edge stress clip for §5's damping
-discussion. The camera framing scales off the spec's trunk height, so both
-robots are shot correctly with no per-robot code. Handy for slides, too.</p>
+<figure class="demo">
+<iframe scrolling="no" src="../web/03-arm-3d.html" loading="lazy"
+        title="3D arm IK playground"></iframe>
+<figcaption><span class="tag">Demo</span> The whole §5–§6 pipeline on the real
+geometry: the Booster K1/T1's measured 4-DoF arms in 3D. Drag the red/green
+cubes, watch the joint-limit bars, flip "also track orientation" and see the
+DoF budget bite.
+<a href="../web/03-arm-3d.html">Open full page</a>.</figcaption>
+</figure>
 
 <!-- ================================================================ s7 -->
-<h2 id="s7">§7 The first target source: a scripted figure-8 (src/teleop/sources/trajectory.py)</h2>
+<h2 id="s7">A first target: the figure-8</h2>
 
-<p>The source interface is small enough to read in one glance
-(<code>src/teleop/sources/__init__.py</code>):</p>
-<pre><code>class TargetSource:
-    def start(self): ...                       # once, before the loop (e.g. start a server)
-    def get_targets(self, t) -&gt; TargetFrame | None: ...   # every frame: new targets, or nothing to say
-    def stop(self): ...                        # once, after the loop</code></pre>
+<p>The first thing to write into the cubes is a script — two phases, both
+starting smoothly from wherever the hands are. A 3 s lift-in along a
+smoothstep, zero velocity at both ends:</p>
 
-<p>The trajectory source has two phases, both starting <strong>smoothly from
-wherever the hands are</strong> (that no-jumps principle again):</p>
-<ol>
-<li><strong>Lift-in (first 3 s)</strong>: smoothstep (3x²−2x³, zero velocity at
-    both ends) carries both hands from the hanging pose to a working spot in
-    front of the chest, <code>LIFT_OFFSET=(0.10, 0, 0.18)</code>. The numbers
-    come from §5's war story #2 sweep: this center tracks the 8 at 9.9 mm
-    worst-case, versus 30.5 mm barely above the hanging pose. (The K1 tracks
-    position only, so no orientation choreography is needed — targets keep
-    their reset orientation forever.)</li>
-<li><strong>The figure-8</strong>: a lemniscate in the y–z plane, right hand
-    mirrored:</li>
-</ol>
-<pre><code>u  = 2π · (t − ramp_time) / period
-Δy = A · sin(u)                 # A = 0.10 m
-Δz = A/2 · sin(2u)              # double frequency → the "∞" shape
-left  = rest + lift + (0, +Δy, Δz)
-right = rest + lift + (0, −Δy, Δz)        # mirrored, like tai chi</code></pre>
+<div class="eq"><math display="block"><mrow>
+  <mi>s</mi><mo>(</mo><mi>x</mi><mo>)</mo><mo>=</mo>
+  <mn>3</mn><msup><mi>x</mi><mn>2</mn></msup><mo>&#8722;</mo><mn>2</mn><msup><mi>x</mi><mn>3</mn></msup>
+  <mo>,</mo><mspace width="1.2em"/>
+  <mi>x</mi><mo>&#8712;</mo><mo>[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>]</mo>
+</mrow></math><span class="eqno">(7.1)</span></div>
 
-<div class="box try"><span class="tag">Try it</span>
-Set <code>amplitude=0.12</code> and rerun — the edges of the bigger 8 brush the
-workspace boundary of the K1's 0.39 m arms (we measured worst-case error
-tripling to ~32 mm). Halve <code>period</code>: speed doubles, and
-lag = speed ÷ pos_gain. Predict the number, then measure it.</div>
+<p>to a working center 0.18 m above the hanging palms. Why lift at all?
+Measured: worst-case tracking error is 30.5 mm at +10 cm above home (near
+singular, where (5.6) is deliberately small) and 9.9 mm at +18 cm — where
+the task lives matters as much as the solver. Then a lemniscate in the y–z
+plane, the right hand mirrored:</p>
+
+<div class="eq"><math display="block"><mrow>
+  <mi>u</mi><mo>=</mo>
+  <mfrac><mrow><mn>2</mn><mi>&#960;</mi><mo>(</mo><mi>t</mi><mo>&#8722;</mo><msub><mi>t</mi><mn>0</mn></msub><mo>)</mo></mrow><mi>T</mi></mfrac>
+  <mo>,</mo><mspace width="1.2em"/>
+  <mi>&#916;</mi><mi>y</mi><mo>=</mo><mi>A</mi><mo>sin</mo><mi>u</mi>
+  <mo>,</mo><mspace width="1.2em"/>
+  <mi>&#916;</mi><mi>z</mi><mo>=</mo><mfrac><mi>A</mi><mn>2</mn></mfrac><mo>sin</mo><mn>2</mn><mi>u</mi>
+  <mo>,</mo><mspace width="1.2em"/>
+  <mi>A</mi><mo>=</mo><mn>0.10</mn><mspace width="0.3em"/><mtext>m</mtext>
+</mrow></math><span class="eqno">(7.2)</span></div>
+
+<p>The double frequency in Δz draws the "∞". The
+<a href="#motivation">opening demo</a> is exactly (7.1)–(7.2) driving
+(5.1)–(5.9); lag ≈ speed ÷ k<sub>p</sub> — halve the period there, predict the
+number, then read the chip.</p>
 
 <!-- ================================================================ s8 -->
-<h2 id="s8">§8 VR: WebXR, coordinate frames, and the clutch</h2>
+<h2 id="s8">Coordinate frames and the clutch</h2>
 
-<p>Time to replace the fake input with real controllers. The design choice:
-<strong>WebXR</strong> — a web page opened in the Pico's built-in browser reads
-controller poses and streams them to the PC over a WebSocket. <em>Zero install
-on the headset</em> (you open one URL), and the PC side adds a single
-<code>websockets</code> dependency. Several production humanoid-teleop stacks
-drive their robots from the PICO's built-in browser with this same pattern. (The research-grade alternative — PICO's XRoboToolkit,
-~90 Hz native streaming + body tracking — requires building a Unity APK and
-adb-sideloading it onto every headset: too much setup for a classroom. See
-§10.)</p>
+<p>Now a live hand. A headset or webcam measures it in <em>its</em> frame
+(x right, y up, <strong>−z forward</strong>); the robot lives in another
+(<strong>x forward</strong>, y left, z up). Positions map through one fixed
+rotation; orientations are conjugated by it:</p>
 
-<h3>8.1 The headset page: src/teleop/sources/webxr/index.html</h3>
-<p>One HTML file is the whole thing (no framework, no build step). The core
-is ~30 lines:</p>
-<pre><code>const session  = await navigator.xr.requestSession("immersive-vr",
-                       { requiredFeatures: ["local-floor"] });  // origin on the floor beneath you
-const refSpace = await session.requestReferenceSpace("local-floor");
+<div class="eq"><math display="block"><mrow>
+  <msub><mi>p</mi><mtext>mj</mtext></msub><mo>=</mo>
+  <msub><mi>R</mi><mtext>fix</mtext></msub><msub><mi>p</mi><mtext>xr</mtext></msub>
+  <mo>,</mo><mspace width="1.2em"/>
+  <msub><mi>R</mi><mtext>fix</mtext></msub><mo>=</mo>
+  <mrow><mo>[</mo><mtable>
+    <mtr><mtd><mn>0</mn></mtd><mtd><mn>0</mn></mtd><mtd><mo>&#8722;</mo><mn>1</mn></mtd></mtr>
+    <mtr><mtd><mo>&#8722;</mo><mn>1</mn></mtd><mtd><mn>0</mn></mtd><mtd><mn>0</mn></mtd></mtr>
+    <mtr><mtd><mn>0</mn></mtd><mtd><mn>1</mn></mtd><mtd><mn>0</mn></mtd></mtr>
+  </mtable><mo>]</mo></mrow>
+</mrow></math><span class="eqno">(8.1)</span></div>
 
-session.requestAnimationFrame(function onFrame(time, frame) {
-  session.requestAnimationFrame(onFrame);               // ~72 Hz
-  for (const input of session.inputSources) {           // both controllers
-    const pose = frame.getPose(input.gripSpace, refSpace);  // may be null — guard it!
-    const p = pose.transform.position;      // meters; x right, y up, z backward
-    const q = pose.transform.orientation;   // quaternion, xyzw order (!)
-    const buttons = input.gamepad.buttons;  // xr-standard: [0]=trigger [1]=grip [4]=A/X
-    ...pack into JSON...
-  }
-  const head = frame.getViewerPose(refSpace);  // the headset pose (for recentering, 8.3)
-  ws.send(JSON.stringify({ t, left, right, head, recenter }));  // stream to the PC
-});</code></pre>
-<p>The page does three more considerate things: it checks
-<code>isSessionSupported</code> before offering the button; it attaches a WebGL
-baseLayer and clears the view to a color — <strong>the world turns green while
-you squeeze the grip</strong>, a visceral "the robot is following me" signal;
-and the WebSocket auto-reconnects.</p>
+<div class="eq"><math display="block"><mrow>
+  <msub><mi>R</mi><mtext>mj</mtext></msub><mo>=</mo>
+  <msub><mi>R</mi><mtext>fix</mtext></msub>
+  <msub><mi>R</mi><mtext>xr</mtext></msub>
+  <msubsup><mi>R</mi><mtext>fix</mtext><mi>T</mi></msubsup>
+</mrow></math><span class="eqno">(8.2)</span></div>
 
-<div class="box pitfall"><span class="tag">Pitfall!</span>
-WebXR exists only in a <strong>HTTPS</strong> (secure) context, and
-<code>requestSession</code> must be triggered by a user click. There's no real
-certificate on a LAN, so we use a <strong>self-signed certificate</strong>: the
-browser warns once; tap "Advanced → Proceed". The page and the WebSocket share
-one port, so accepting the warning once unblocks both (the wss certificate
-exception rides along with the same origin). For wired debugging (no shared
-Wi-Fi needed at all): <code>adb reverse tcp:8443 tcp:8443</code>, then open
-<code>https://localhost:8443</code> on the headset — the server speaks TLS
-only, and the generated certificate lists <code>localhost</code> as a valid
-name, so it is the same one-time warning as over Wi-Fi.</div>
+<figure class="fig">
+<svg viewBox="0 0 560 210" role="img" aria-label="Top-down view of the WebXR frame and the MuJoCo frame with forward aligned">
+  <defs><marker id="rarr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+    <path d="M0 0 L10 5 L0 10 z" fill="#cf222e"/></marker>
+  <marker id="g2arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+    <path d="M0 0 L10 5 L0 10 z" fill="#1a7f37"/></marker>
+  <marker id="barr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+    <path d="M0 0 L10 5 L0 10 z" fill="#0969da"/></marker>
+  <marker id="warr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M0 0 L10 5 L0 10 z" fill="#d0d7de"/></marker></defs>
+  <g font-family="sans-serif" font-size="13" text-anchor="middle">
+    <text x="140" y="22" fill="#1f2328" font-weight="600">WebXR (top-down)</text>
+    <line x1="140" y1="130" x2="140" y2="55" stroke="#d0d7de" stroke-width="7" marker-end="url(#warr)"/>
+    <text x="140" y="46" fill="#57606a">forward = &#8722;z</text>
+    <line x1="140" y1="130" x2="210" y2="130" stroke="#cf222e" stroke-width="2.5" marker-end="url(#rarr)"/>
+    <text x="222" y="134" fill="#cf222e">x</text>
+    <line x1="140" y1="130" x2="140" y2="185" stroke="#0969da" stroke-width="2.5" marker-end="url(#barr)"/>
+    <text x="140" y="202" fill="#0969da">z</text>
+    <circle cx="140" cy="130" r="8" fill="#f6f8fa" stroke="#1a7f37" stroke-width="2"/>
+    <circle cx="140" cy="130" r="2" fill="#1a7f37"/>
+    <text x="110" y="120" fill="#1a7f37">y (up)</text>
+    <text x="420" y="22" fill="#1f2328" font-weight="600">MuJoCo (top-down)</text>
+    <line x1="420" y1="130" x2="420" y2="55" stroke="#cf222e" stroke-width="2.5" marker-end="url(#rarr)"/>
+    <text x="420" y="46" fill="#cf222e">x = forward</text>
+    <line x1="420" y1="130" x2="350" y2="130" stroke="#1a7f37" stroke-width="2.5" marker-end="url(#g2arr)"/>
+    <text x="338" y="134" fill="#1a7f37">y</text>
+    <circle cx="420" cy="130" r="8" fill="#f6f8fa" stroke="#0969da" stroke-width="2"/>
+    <circle cx="420" cy="130" r="2" fill="#0969da"/>
+    <text x="452" y="120" fill="#0969da">z (up)</text>
+  </g>
+</svg>
+<figcaption>Figure 8.1 — the two frames, seen from above with "forward"
+aligned. <i>R</i><sub>fix</sub> in (8.1) is exactly this re-labeling of
+axes.</figcaption>
+</figure>
 
-<h3>8.2 Coordinate frames: two worlds shake hands (src/teleop/mapping.py)</h3>
-<p>WebXR: x right, y up, <strong>−z forward</strong>. MuJoCo: <strong>x
-forward</strong>, y left, z up. Standing behind the robot, facing the same way
-it faces, "push the controller forward" must become "robot +x":</p>
-<pre><code>XR_TO_MJ_MAT = [[ 0, 0, -1],      # x_mj = -z_xr   (forward)
-                [-1, 0,  0],      # y_mj = -x_xr   (left)
-                [ 0, 1,  0]]      # z_mj = +y_xr   (up)
-# Positions: multiply by the matrix. Orientations: conjugate by the same
-# rotation, R_mj = R_fix · R_xr · R_fixᵀ
-# (the same physical rotation, re-expressed in the robot's axes).</code></pre>
-<p>The quaternion order flip (xyzw→wxyz) happens <strong>once</strong>, where
-pico.py ingests each message; after that the whole repo is wxyz.
-tests/test_mapping.py pins the directions with known rotations ("a turn about
-XR's y-axis must become a turn about MJ's z-axis").</p>
+<p>Where is the operator relative to the robot? The <strong>clutch</strong>
+makes the question vanish: hand <em>deltas</em> apply only while the grip is
+held (snapshot at grab time <i>t</i><sub>0</sub>); release freezes the target
+— like lifting a mouse to re-center it. Nobody calibrates a mouse:</p>
 
-<h3>8.3 The clutch: the most important interaction design in VR teleop</h3>
-<p>Absolute mapping would require calibrating "where is the headset relative to
-the robot?" — nobody wants to do that in a classroom. <strong>Relative mapping
-with a clutch</strong> sidesteps it entirely: controller <em>deltas</em> apply
-to the target only <strong>while you hold the grip button</strong>; release
-and the target freezes; reposition your arm comfortably and squeeze again — the
-target never jumps. Exactly like lifting a mouse to re-center it on the pad.</p>
-<pre><code>class Clutch:                           # mapping.py, one per hand
-    def update(self, grip_held, controller):
-        if not grip_held: release → remember the target, drop snapshots; return frozen target
-        if just gripped:  snapshot controller₀ and target₀
-        # while held, every frame:
-        target.pos  = target₀.pos + scale · (controller.pos − controller₀.pos)
-        target.quat = unchanged — the clutch is translation-only</code></pre>
-<p><code>scale</code> is the ergonomics knob: 0.5 = you move 10 cm, the robot
-moves 5 cm (precision work); 2.0 = big workspace. The <code>--scale</code> CLI
-flag feeds straight into this (pico source only). The clutch is deliberately
-<strong>translation-only</strong>: our robots track hand <em>position</em>
-(the §5 DoF budget), so transporting wrist rotation would only spin the
-target cubes confusingly while the IK ignored it. For a robot with ≥ 6-DoF
-arms you would transport the world-frame rotation since the grab,
-<code>(controller.quat ⊗ controller₀.quat⁻¹) ⊗ target₀.quat</code> — one line
-here, exercise 8 in §10.</p>
+<div class="eq"><math display="block"><mrow>
+  <msub><mi>p</mi><mtext>tgt</mtext></msub><mo>(</mo><mi>t</mi><mo>)</mo><mo>=</mo>
+  <msub><mi>p</mi><mtext>tgt</mtext></msub><mo>(</mo><msub><mi>t</mi><mn>0</mn></msub><mo>)</mo>
+  <mo>+</mo>
+  <mi>s</mi><mspace width="0.2em"/>
+  <mrow><mo>(</mo>
+  <msub><mi>p</mi><mi>c</mi></msub><mo>(</mo><mi>t</mi><mo>)</mo>
+  <mo>&#8722;</mo>
+  <msub><mi>p</mi><mi>c</mi></msub><mo>(</mo><msub><mi>t</mi><mn>0</mn></msub><mo>)</mo>
+  <mo>)</mo></mrow>
+</mrow></math><span class="eqno">(8.3)</span></div>
 
-<h3>8.3b Recentering: press A when "forward" feels wrong</h3>
-<p>The fixed frame conversion of 8.2 hides an assumption: it maps XR's −z to
-the robot's +x, but XR's −z is <em>wherever you faced when the VR session
-started</em>. Stand turned 90° from the robot's heading and every push comes
-out sideways — the single most disorienting failure in VR teleop, and
-calibration-free relative mapping cannot detect it by itself.</p>
-<p>The fix is one button: face the robot's forward direction and
-<strong>press A (or X)</strong>. The page streams the headset pose along with
-the controllers; on the button's rising edge, the server computes the yaw of
-your gaze and stores the opposite rotation
-(<code>mapping.recenter_correction</code>), which is applied to every raw
-controller sample before the XR→MJ conversion. Three design points worth
-noticing:</p>
-<ul>
-<li><strong>Yaw only.</strong> The correction rotates about XR's up axis —
-    your gaze projected to the horizontal plane. A tilted or nodding head
-    must not tilt the robot's world (looking straight up/down makes yaw
-    undefined, so the server ignores the press and tells you to look level).</li>
-<li><strong>No position correction needed.</strong> The clutch works on
-    deltas, and rotating a delta's endpoints rotates the delta — where you
-    <em>stand</em> never mattered, only which way you <em>face</em>.</li>
-<li><strong>No jumps.</strong> Recentering disengages both clutches, exactly
-    like releasing the grip: re-grab and continue in the fixed frame. The view
-    flashes blue so you know it took effect.</li>
-</ul>
+<p>The scale <i>s</i> is the ergonomics knob; the clutch is translation-only
+(the DoF budget of §5 — rotation transport is exercise 5). Per hand, per
+frame: frame conversion (8.1) → clutch (8.3) → new target, always from the
+latest sample only. If "forward" feels wrong, one button stores the inverse
+<em>yaw</em> of your gaze and applies it before (8.1) — yaw only, and it
+disengages the clutches so nothing jumps. Last, raw hand measurements jitter;
+they pass through a low-pass whose cutoff rises with speed:</p>
 
-<h3>8.4 The PC-side server: src/teleop/sources/pico.py</h3>
-<p>One port does two jobs: a plain HTTPS GET returns the page above, and
-<code>/ws</code> upgrades to a WebSocket (the websockets library's
-<code>process_request</code> hook). The server runs an asyncio loop in a
-background thread; when the 60 Hz main loop comes asking, it reads only the
-<strong>latest</strong> message (an old pose is worthless, hence no queue):</p>
-<pre><code>def get_targets(self, t):
-    with self._lock:
-        snap = self._latest
-    if snap is None or time.monotonic() - snap.received_at &gt; STALE_AFTER:
-        ... disengage both clutches ...
-        return None            # watchdog: data stream died → targets freeze, robot holds
-    # per hand: recenter yaw fix (8.3b) → XR→MJ conversion → clutch → new target
-    return TargetFrame(left=..., right=...)</code></pre>
-<p>On first run it generates a self-signed certificate into
-<code>.certs/</code> with <code>cryptography</code> (SAN includes your LAN IP)
-and prints the URL the headset should open. If the laptop later moves to a
-different network, the cached certificate no longer covers the new IP — the
-server notices and regenerates it automatically.</p>
+<div class="eq"><math display="block"><mrow>
+  <msub><mi>f</mi><mi>c</mi></msub><mo>=</mo>
+  <msub><mi>f</mi><mtext>min</mtext></msub><mo>+</mo>
+  <mi>&#946;</mi><mspace width="0.15em"/>
+  <mrow><mo>|</mo><mover><mi>v</mi><mo>&#94;</mo></mover><mo>|</mo></mrow>
+</mrow></math><span class="eqno">(11.1)</span></div>
 
-<p>Four robustness details worth reading in the code (each one started life as
-a reviewer-found bug): <code>start()</code> returns only once the server is
-<em>actually listening</em>, and raises a clear error if the port is taken
-(no false "ready" banner); only <strong>one headset</strong> may drive at a
-time — a second simultaneous client is politely closed (imagine two students'
-controllers fighting over one clutch: the target would teleport between their
-hands); a malformed message is logged and skipped instead of killing the
-connection; and <code>stop()</code> is safe to call at any moment, even if the
-server never managed to start.</p>
+<p>— still hands get heavy smoothing (no jitter), fast hands get light
+smoothing (no lag).</p>
 
-<div class="box try"><span class="tag">Try it</span>
-Put the PC and the Pico on the same Wi-Fi, run
-<code>uv run test-in-sim --source pico</code>, and follow the three printed
-steps. No headset handy? Run
-<code>uv run pytest tests/test_pico_bridge.py -v</code> and read how a "fake
-headset" walks the entire WSS pipeline (it proves: pushing 10 cm forward in XR
-= robot +x 10 cm; release freezes; a dead stream freezes).</div>
+<figure class="demo">
+<iframe scrolling="no" src="../web/04-webcam-teleop.html" loading="lazy" allow="camera"
+        title="Webcam teleoperation playground"></iframe>
+<figcaption><span class="tag">Demo</span> Teleoperate with your bare hands,
+fully in the browser: hand tracking from your webcam, pinch = grip (the clutch
+of (8.3), verbatim), One-Euro filtering (11.1), and the measured K1 follows,
+facing you like a mirror. Camera frames never leave the page.
+<a href="../web/04-webcam-teleop.html">Open full page</a>.</figcaption>
+</figure>
 
 <!-- ================================================================ s9 -->
-<h2 id="s9">§9 Connecting a real robot: test-in-real and safety (src/teleop/run_real.py)</h2>
+<h2 id="s9">From simulation to a real robot</h2>
 
-<p>Here's the trick: <strong>"real mode" still runs MuJoCo</strong>. The
-simulated robot becomes the <em>kinematic brain</em> — sources move the cubes
-and the IK chases them exactly as before — and each tick (50 Hz) adds one line:
-read the simulated arm joint angles and send them to the real robot's position
-controller.</p>
-<pre><code>targets = source.get_targets(t)
-if targets is not None:          # None ⇒ watchdog/deadman: hold position
-    brain.set_targets(targets)
-ik.step(brain, dt)               # sim joints chase the targets (limits + speed cap)
-real.send_joint_targets(brain.joint_targets())   # ...and the real robot copies the sim</code></pre>
+<p>"Real mode" still runs the simulation: the simulated robot is the
+<em>kinematic brain</em>, and each 50 Hz tick sends its arm angles to the
+real robot's position controller — so everything (5.9) guarantees is already
+baked into what the robot copies. The robot keeps balancing itself; we only
+borrow the arms. Safety is layered, and every layer is an equation you
+already have:</p>
 
-<p>Safety is layered. Learn the order (AGENTS.md forbids removing any layer):</p>
 <table>
-<tr><th>Layer</th><th>Mechanism</th><th>Where</th></tr>
-<tr><td>0 Gates</td><td>a non-dryrun robot requires the pico source (it alone has a
-    deadman+watchdog); command rates in the IK's unstable zone are rejected</td>
-    <td>run_real.py argparse</td></tr>
-<tr><td>1 Deadman</td><td>targets move only while the grip is held</td><td>the clutch (§8.3)</td></tr>
-<tr><td>2 Watchdog</td><td>VR stream silent 0.5 s → targets freeze</td><td>pico.py get_targets</td></tr>
-<tr><td>3 Motion limits</td><td>hard joint-limit clip + per-joint speed cap</td><td>ik.py (§5.5)</td></tr>
-<tr><td>4 On-robot checks</td><td>the hardware driver must re-verify limits itself</td><td>real_robot.py contract</td></tr>
+<tr><th>Layer</th><th>Mechanism</th></tr>
+<tr><td>0 Gates</td><td>command rates in (6.1)'s unstable zone are rejected —
+    at k<sub>p</sub>Δt = 2.4 we measured commands flipping ±27° every tick, a
+    violent limit cycle</td></tr>
+<tr><td>1 Deadman</td><td>targets move only while the grip is physically held — the clutch (8.3)</td></tr>
+<tr><td>2 Watchdog</td><td>hand stream silent 0.5 s ⇒ clutches disengage, targets freeze, the robot holds</td></tr>
+<tr><td>3 Motion limits</td><td>joint-limit clip + speed cap (5.9)</td></tr>
+<tr><td>4 On-robot checks</td><td>the driver re-clamps to limits itself — never trust the caller</td></tr>
 </table>
 
-<div class="box pitfall"><span class="tag">Pitfall! (why layer 0 exists)</span>
-The IK integrates with explicit Euler: per tick the error is multiplied by
-(1 − gain·dt). That is stable only while gain·dt &lt; 2. With pos_gain = 12/s,
-commanding at 5 Hz (dt = 0.2 s) gives gain·dt = 2.4 — we measured the streamed
-commands flipping ±27° <em>every tick</em> at the full velocity cap: a violent
-limit cycle, not tracking. Try <code>uv run test-in-real --rate 5</code>: it
-refuses, and now you know exactly why. (Also: <code>--source mouse</code> only
-exists in test-in-sim — it is the viewer that moves the targets.)</div>
-
-<h3>The hardware interface: src/teleop/real_robot.py</h3>
-<p>All of hardware is compressed into three methods, addressed by MuJoCo joint
-name:</p>
-<pre><code>class RealRobot:
-    def connect(self): ...                         # connect; enter compliant/low-gain mode
-    def send_joint_targets(self, targets: dict[str, float]): ...  # joint angles [rad] at 50 Hz
-    def disconnect(self): ...                      # stop motion; must be safe to call twice</code></pre>
-<p>The default implementation, <code>DryRunRobot</code>, prints instead of
-moving, so <code>uv run test-in-real</code> is always safe to run. The real
-driver lives in its own module and is selected with <code>--robot k1</code> or
-<code>--robot t1</code> (the IK brain's <code>--robot-spec</code> then follows
-automatically — a K1 brain emits K1 joint names, which a T1 would not
-recognize, so a mismatch is refused at the argparse gate).</p>
-
-<h3>The real driver: src/teleop/booster.py</h3>
-
-<p>Booster's SDK is the optional hardware extra
-(<code>uv sync --extra real</code>; Linux-only binary wheels, which is why it
-is not a core dependency). One driver serves both robots, because the SDK
-speaks one protocol for the whole family — the robots differ only in a joint
-name table and a motor count. The driver is built around one key robot
-feature, <code>UpperBodyCustomControl</code>: <strong>the robot keeps
-balancing itself, we only borrow the arms</strong>. The onboard controller
-never stops owning the legs, so balance never becomes our problem — and
-"letting go" just hands the arms back to a robot that is still standing. (The
-alternative, <code>RobotMode.kCustom</code>, is full low-level control of
-every motor: you would inherit the balance problem along with them.)</p>
-
-<p><code>connect()</code> runs in three phases:</p>
-
-<ol>
-<li><strong>Reach the robot</strong>:
-    <code>ChannelFactory.Instance().Init(0, iface)</code> — the SDK talks
-    Fast DDS over the LAN (<code>--iface</code> picks the network interface) —
-    then <code>B1LocoClient</code> for mode-change RPCs.</li>
-<li><strong>Stand up (only with <code>--stand</code>)</strong>:
-    <code>ChangeMode(RobotMode.kPrepare)</code> brings the robot into its
-    two-foot standing posture, then <code>ChangeMode(RobotMode.kWalking)</code>
-    activates the balance controller. If the robot is already standing (e.g.
-    brought up with Booster's remote), omit the flag.</li>
-<li><strong>Take over the arms</strong>: read one state message from
-    <code>rt/low_state</code> to learn the <em>measured</em> arm pose, call
-    <code>UpperBodyCustomControl(True)</code>, and start publishing
-    <code>LowCmd</code> messages at 50 Hz.</li>
-</ol>
-
-<p>Each <code>LowCmd</code> carries all of the robot's motors (22 on the K1,
-23 on the T1), but only the 8 arm entries carry gains (kp=60, kd=1.5,
-Booster's own example values). Every other motor is sent kp = kd = 0 — a
-zero-gain command is "no command", which is exactly what leaves those motors
-to the onboard balance controller (on the T1 that includes the waist). Two
-more details worth copying into any driver you ever write:</p>
-
-<ul>
-<li><strong>Soft start</strong>: for the first 2 s, commands blend from the
-    measured arm pose to the IK's pose (<code>arm_setpoints</code>, a pure
-    function — see its tests), so takeover can never make the arms jump.</li>
-<li><strong>Re-clamp</strong> (safety layer 4): targets are clipped to the
-    joint limits again inside the driver, even though the IK already did it.
-    A driver never trusts its caller.</li>
-</ul>
-
-<p><code>JOINT_TO_MOTOR</code> holds one table per robot, mapping our MuJoCo
-joint names to the SDK's motor indices: <code>JointIndexK1</code> for the K1
-(head = 0–1, arms = 2–9, legs = 10–21) and <code>JointIndex</code> for the T1
-(head = 0–1, arms = 2–9, waist = 10, legs = 11–22). Happily the arms sit at
-motors 2–9 on both — only the <em>names</em> differ (the K1's
-<code>aa</code>-prefixed shoulders again). The names come verbatim from the
-model files, so each table's keys line up with
-<code>robot.joint_targets()</code> automatically — and a unit test pins each
-table against its <code>RobotSpec</code>. That is the whole §2.5 recipe
-finished: a new robot is one <code>RobotSpec</code>, one scene file, and one
-eight-entry table here — the IK, the sources, and the main loops don't change
-by a single line.</p>
-
-<div class="box pitfall"><span class="tag">Before the first real run</span>
-Keep a hand on the e-stop. Verify your robot's firmware accepts
-<code>UpperBodyCustomControl</code> (SDK ≥ 1.6; Booster's gated docs list the
-firmware minimum). On <code>disconnect()</code> the driver calls
-<code>UpperBodyCustomControl(False)</code> — arms back to the robot, which
-<em>keeps standing</em>; it deliberately does not drop into damping mode,
-because a damped robot falls.</div>
-
-<div class="box try"><span class="tag">Try it</span>
-① Rehearse the whole real-robot pipeline without a headset:
-<code>uv run test-in-real --source trajectory --duration 5</code> — watch the
-50 Hz joint command stream print. ② With the headset:
-<code>uv run test-in-real</code> (defaults: pico source + dry-run robot).
-③ With a robot on the LAN:
-<code>uv sync --extra real</code>, then
-<code>uv run test-in-real --robot k1 --stand</code> — the K1 stands up,
-balances, and your controllers drive its hands
-(<code>--robot t1</code> for a T1: same flow, the T1 joint table and the
-T1 IK brain are picked automatically).
-④ Thought experiment: why does the watchdog freeze the <em>targets</em> rather
-than emergency-stopping the motors? (Hint: what does an arm do when it
-suddenly loses power?)</div>
+<p>On takeover, commands blend for 2 s from the robot's <em>measured</em> arm
+pose to the IK's — a smoothstep again, so connecting never jumps. To close, a
+thought experiment: why does the watchdog freeze the <em>targets</em> rather
+than emergency-stopping the motors?</p>
 
 <!-- ================================================================ s10 -->
-<h2 id="s10">§10 Exercises and further reading</h2>
+<h2 id="s10">Exercises and references</h2>
 
 <h3>Exercises (easy → hard)</h3>
 <ol>
-<li><strong>Change the trajectory</strong>: turn the figure-8 into a circle,
-    then into your initials. You may only touch
-    <code>src/teleop/sources/trajectory.py</code>.</li>
-<li><strong>Reproduce both pitfalls</strong>: follow the two "Pitfall!" boxes
-    in §5 and reproduce each once, with an error-curve screenshot. You only
-    truly understand a fix once you can resurrect the bug.</li>
-<li><strong>Trigger → gripper</strong>: the WebXR messages already carry
-    <code>trigger</code> (0–1). Wire it to a printout/visualization (the base
-    K1 has no hands; grippers and dexterous hands are optional add-ons that
-    the real robot drives via the SDK's <code>ControlGripper</code> /
-    <code>ControlDexterousHand</code> calls).</li>
-<li><strong>The head as a camera gimbal</strong>: the K1 has 2 head joints
-    (<code>aahead_yaw_joint</code>, <code>aahead_pitch_joint</code>) that the
-    teleop ignores. Make the head look at the midpoint of the two hand
-    targets every frame (hint: it's two <code>atan2</code> calls on the
-    midpoint in the head's frame — no jacobian needed for 2 joints).</li>
-<li><strong>Real physics</strong>: K1_22dof.xml ships raw torque motors, not
-    position servos. Weld the trunk to the world (one
-    <code>&lt;equality&gt;&lt;weld&gt;</code> element in the scene — otherwise
-    the robot falls, nothing balances it), then drive the arms with your own
-    PD law <code>tau = kp·(q* − q) − kd·q̇</code> into <code>data.ctrl</code>
-    and <code>mj_step</code>. Compare with puppet mode: does it lag? oscillate?
-    Which kp/kd feel like the real driver's values (kp=60, kd=1.5)?</li>
-<li><strong>The research-grade pipeline</strong>: replace the WebXR source with
-    PICO's XRoboToolkit (PC service + Unity client +
-    <code>pip install xrobotoolkit-sdk</code>) — one new
-    <code>TargetSource</code> is all it takes; that's what the interface is
-    for.</li>
-<li><strong>Drive the real robot</strong>: bring up
-    <code>booster.py</code> on hardware (§9 walks through the driver).
-    First run: verify <code>JOINT_TO_MOTOR</code> against the SDK's enums
-    (<code>JointIndexK1</code> for the K1, <code>JointIndex</code> for the
-    T1), halve <code>ARM_KP</code>, keep a hand on the e-stop, and only then
-    try <code>uv run test-in-real --robot k1 --stand</code> (or
-    <code>--robot t1</code>). Then extend the driver: ramp the gains back up,
-    and add the head motors (0–1) once you have done exercise 4.</li>
-<li><strong>Rotation through the clutch</strong>: the clutch is
-    translation-only (§8.3). Re-add rotation transport —
-    <code>target.quat = (controller.quat ⊗ controller₀.quat⁻¹) ⊗
-    target₀.quat</code> in <code>Clutch.update</code> — and verify with the
-    viewer that the target cubes now follow your wrist. Then explain why the
-    robot's hands still don't rotate (hint: §5's DoF budget), and what robot
-    you'd need for them to.</li>
+<li><strong>Change the trajectory</strong>: turn (7.2) into a circle, then
+    your initials — starting and ending at the lifted center with zero
+    velocity.</li>
+<li><strong>Resurrect the bugs</strong>: reproduce the leaky-projector error
+    (§5, 0.33 mm) and the workspace-height sweep (§7, 30.5 → 9.9 mm), with an
+    error curve each.</li>
+<li><strong>The head as a gimbal</strong>: aim the two ignored head joints at
+    the midpoint of the hand targets. (Two atan2 calls — no jacobian needed
+    for 2 joints.)</li>
+<li><strong>Real dynamics</strong>: replace the kinematic puppet with a PD
+    law τ = k<sub>p</sub>(q<sup>∗</sup> − q) − k<sub>d</sub>q̇ through the
+    physics engine. Does it lag? Oscillate?</li>
+<li><strong>Rotation through the clutch</strong>: re-add rotation transport,
+    q<sub>tgt</sub> = (q<sub>c</sub> ⊗ q<sub>c</sub>(t₀)⁻¹) ⊗ q<sub>tgt</sub>(t₀),
+    then explain why the hands still don't rotate (§5's budget).</li>
 </ol>
 
-<h3>Further reading</h3>
+<h3>References</h3>
 <ul>
-<li>MuJoCo docs (<a href="https://mujoco.readthedocs.io">mujoco.readthedocs.io</a>):
-    the XML format, <code>mj_jac</code>, mocap bodies.</li>
+<li>MuJoCo documentation
+    (<a href="https://mujoco.readthedocs.io">mujoco.readthedocs.io</a>):
+    forward kinematics, jacobians, mocap bodies.</li>
 <li><a href="https://github.com/BoosterRobotics/booster_assets">booster_assets</a>:
-    the official K1 and T1 models we download (BSD-3-Clause, © BoosterRobotics)
-    — also holds 50 Hz example motion data.</li>
-<li>Booster's developer portal (docs.booster.tech) and the SDK
-    (<a href="https://github.com/BoosterRobotics/booster_robotics_sdk">booster_robotics_sdk</a>,
-    Apache-2.0; <code>pip install booster_robotics_sdk_python</code>).</li>
-<li>WebXR: MDN's WebXR Device API, and the Gamepads Module (the xr-standard
-    button table).</li>
-<li>Stronger IK: mink / pink (QP-based differential IK with multiple tasks and
-    inequality constraints) — after §5, their docs will read easily.</li>
+    Booster Robotics' official K1 and T1 models (BSD-3-Clause).</li>
+<li>Booster's developer portal (docs.booster.tech) and
+    <a href="https://github.com/BoosterRobotics/booster_robotics_sdk">SDK</a>
+    (Apache-2.0).</li>
+<li>WebXR: MDN's WebXR Device API and Gamepads Module.</li>
+<li>Casiez, Roussel, Vogel, <em>1€ Filter: a simple speed-based low-pass
+    filter for noisy input</em> (CHI 2012) — eq (11.1).</li>
+<li>Stronger IK: mink / pink (QP-based differential IK with multiple tasks
+    and inequality constraints) — after §5, their docs will read easily.</li>
 </ul>
 
-<!-- ================================================================ s11 -->
-<h2 id="s11">§11 Interactive playgrounds: the whole system again, in your browser</h2>
+<!-- ============================================================= appendix -->
+<h2 id="appendix">Appendix: the companion repository</h2>
 
-<p>Everything this lesson builds also exists as four <strong>interactive web
-pages</strong> in <code class="file">web/</code> — play with each idea before
-(or after) reading its section, no robot and no Python required. And the last
-page closes the loop in the most literal way: <strong>your webcam tracks your
-two hands and teleoperates the robot</strong> — first a robot drawn in the
-page, then, over the same WebSocket protocol as the VR headset, the actual
-MuJoCo simulator.</p>
+<p>Everything above runs from a small, readable repository; every file maps to
+one section of these notes, and <code>uv run check-lesson</code> fails any
+change that touches the code without updating the section that teaches it.
+The notes never require it — all demos run in this page — but when a section
+makes you want to see the real thing, open the folds below.</p>
 
-<pre><code>uv run serve-web          # → open http://localhost:8000/web/  (this lesson is at /lesson/)
-uv run export-chain       # once, after setup-assets: measure the arms into web/chains/*.json</code></pre>
+<details>
+<summary><strong>Getting started (three commands)</strong></summary>
+<pre><code>uv sync             # identical environment for every student (uv.lock is committed)
+uv run setup-assets # download the Booster K1/T1 models
+uv run test-in-sim  # the robot lifts its hands and draws a figure-8 ✨</code></pre>
+<p>Then <code>uv run serve-web</code> serves this lesson (with live demos) at
+<code>http://localhost:8000/lesson/</code>, <code>uv run export-chain</code>
+measures the arms into <code>web/chains/*.json</code> for the 3D pages
+(self-checked against MuJoCo below 10⁻⁹ m, in practice ~10⁻¹⁵;
+<code>tests/test_export_chain.py</code> keeps it that way),
+<code>uv run test-in-sim --source webcam</code> lets the webcam page drive the
+MuJoCo viewer, and <code>uv run test-in-real</code> streams to a robot
+(dry-run by default; <code>--robot k1 --stand</code> on real hardware).</p>
+</details>
 
+<details>
+<summary><strong>File map (Python / assets)</strong></summary>
 <table>
-<tr><th>Page</th><th>You interact with…</th><th>Pairs with</th></tr>
-<tr><td><code class="file">web/index.html</code></td><td>the hub: what each page teaches, in build order</td><td>—</td></tr>
-<tr><td><code class="file">web/01-forward-kinematics.html</code></td><td>joint-angle sliders on a planar arm: cumulative angles, the workspace annulus, redundancy (pin a ghost, reach its hand a second way)</td><td><a href="#s3">§3</a></td></tr>
-<tr><td><code class="file">web/02-differential-ik.html</code></td><td>a draggable target chased by damped least squares, with the error vector, the jacobian columns and dq drawn live — plus preset buttons that reproduce both §5 pitfalls (λ→0 at a singularity, gain·dt ≥ 2 divergence)</td><td><a href="#s5">§5</a></td></tr>
-<tr><td><code class="file">web/03-arm-3d.html</code></td><td>the Booster K1/T1's measured 4-DoF arms in 3D: drag the red/green cubes, watch joint-limit bars, flip the "also track orientation" switch and see the DoF budget bite</td><td><a href="#s5">§5</a>–<a href="#s6">§6</a></td></tr>
-<tr><td><code class="file">web/04-webcam-teleop.html</code></td><td>your own hands: MediaPipe tracking, pinch = grip button, One-Euro filtering, and a "drive the simulator" switch</td><td><a href="#s8">§8</a></td></tr>
+<tr><th>File</th><th>One-line job</th><th>Section</th></tr>
+<tr><td><code class="file">pyproject.toml</code></td><td>Project definition: deps (mujoco, numpy, websockets, cryptography), command entry points</td><td>—</td></tr>
+<tr><td><code class="file">src/teleop/tools/setup_assets.py</code></td><td>Download the robot models (K1, T1), install the scenes</td><td>—</td></tr>
+<tr><td><code class="file">assets/scene_teleop_k1.xml</code></td><td>K1 scene: robot + floor + two mocap target cubes</td><td><a href="#s5">IK</a></td></tr>
+<tr><td><code class="file">assets/scene_teleop_t1.xml</code></td><td>T1 scene: same pattern, taller framing</td><td><a href="#s5">IK</a></td></tr>
+<tr><td><code class="file">src/teleop/robot.py</code></td><td>Load model, resolve joint indices, read/write targets, reset; one RobotSpec per robot</td><td><a href="#s3">FK</a></td></tr>
+<tr><td><code class="file">src/teleop/quat.py</code></td><td>Quaternion helpers, eqs (3.2)–(3.4)</td><td><a href="#s3">FK</a></td></tr>
+<tr><td><code class="file">src/teleop/ik.py</code></td><td>Differential IK, eqs (5.1)–(5.9)</td><td><a href="#s5">IK</a></td></tr>
+<tr><td><code class="file">src/teleop/run_sim.py</code></td><td>The 60 Hz loop of §6 (+ headless smoke test)</td><td><a href="#s6">Loop</a></td></tr>
+<tr><td><code class="file">src/teleop/sources/trajectory.py</code></td><td>The figure-8 source, eqs (7.1)–(7.2)</td><td><a href="#s7">Figure-8</a></td></tr>
+<tr><td><code class="file">src/teleop/mapping.py</code></td><td>Frame conversion + clutch, eqs (8.1)–(8.3)</td><td><a href="#s8">Clutch</a></td></tr>
+<tr><td><code class="file">src/teleop/sources/webxr/index.html</code></td><td>The page opened in a VR headset: read controllers, stream WebSocket</td><td><a href="#s8">Clutch</a></td></tr>
+<tr><td><code class="file">src/teleop/sources/pico.py</code></td><td>PC-side server: receive poses, recenter, clutch, watchdog</td><td><a href="#s8">Clutch</a></td></tr>
+<tr><td><code class="file">src/teleop/sources/webcam.py</code></td><td>Webcam source: same bridge, hand-tracking page, pinch = grip</td><td><a href="#s8">Clutch</a></td></tr>
+<tr><td><code class="file">src/teleop/run_real.py</code></td><td>Real mode: sim brain + 50 Hz streaming + the §9 gates</td><td><a href="#s9">Real</a></td></tr>
+<tr><td><code class="file">src/teleop/real_robot.py</code></td><td>Hardware interface: dry-run default + robot factory</td><td><a href="#s9">Real</a></td></tr>
+<tr><td><code class="file">src/teleop/booster.py</code></td><td>Real Booster driver (K1 + T1): soft start, re-clamp, arms only</td><td><a href="#s9">Real</a></td></tr>
+<tr><td><code class="file">src/teleop/tools/check_lesson.py</code></td><td>Keeps code and lesson in sync</td><td>—</td></tr>
+<tr><td><code class="file">src/teleop/tools/render_videos.py</code></td><td>Render demo MP4s offscreen</td><td>—</td></tr>
+<tr><td><code class="file">src/teleop/tools/export_chain.py</code></td><td>Measure arm kinematics + visual meshes into web/chains/ (self-checked vs MuJoCo)</td><td>—</td></tr>
+<tr><td><code class="file">src/teleop/tools/serve_web.py</code></td><td>Local static server for the demos and this lesson</td><td>—</td></tr>
 </table>
+<p>Plus <code>tests/</code>: headless unit tests covering the IK, the mapping,
+both bridges (<code>tests/test_webcam_bridge.py</code> drives a fake browser
+through the whole pipeline) and the exports.</p>
+</details>
 
-<h3>§11.1 The mirror principle: the JavaScript is the Python</h3>
-
-<p>These pages are not animations of the ideas — they run <em>the same
-algorithms with the same numbers</em>, in small modules written to be read
-side by side with their Python originals
+<details>
+<summary><strong>File map (the in-page demos)</strong></summary>
+<p>The demos are not animations of the ideas — they run <em>the same
+algorithms with the same numbers</em> as the Python, in modules written to be
+read side by side with their originals
 (<code class="file">web/style.css</code> keeps the pages looking like one
-book; everything below is logic):</p>
-
+book). The robot geometry is never typed by hand: it is measured from the
+MuJoCo models by the export tool above.</p>
 <table>
-<tr><th>Browser module</th><th>Mirrors</th><th>Shared content</th></tr>
-<tr><td><code class="file">web/js/quat.js</code></td><td><code>src/teleop/quat.py</code></td><td>wxyz quaternions: mul, conj, rotate, from-axis-angle, error_world</td></tr>
-<tr><td><code class="file">web/js/chain.js</code></td><td>MuJoCo's FK + <code>mj_jac</code></td><td>frameⱼ = frameⱼ₋₁·offset·R(axis,qⱼ); jacobian column = axis × (palm − anchor)</td></tr>
-<tr><td><code class="file">web/js/ik3d.js</code></td><td><code>src/teleop/ik.py</code></td><td>twist → DLS → nullspace posture → speed cap, same defaults (gain 12, λ 0.05, cap 4 rad/s)</td></tr>
-<tr><td><code class="file">web/js/mapping.js</code></td><td><code>src/teleop/mapping.py</code></td><td>the XR→MuJoCo axis shuffle and the translation-only clutch</td></tr>
-<tr><td><code class="file">web/js/filters.js</code></td><td>(new concept)</td><td>the One-Euro filter: jitter vs lag, resolved by a speed-adaptive cutoff</td></tr>
-<tr><td><code class="file">web/js/hands.js</code></td><td>the WebXR page's job</td><td>camera frames → wrist "controllers": MediaPipe landmarks, depth from apparent hand size, pinch with hysteresis</td></tr>
-<tr><td><code class="file">web/js/robotview.js</code></td><td>the MuJoCo viewer's job</td><td>draws the measured chain (three.js, vendored in <code>web/vendor/</code>), drag-able target cubes, orbit camera</td></tr>
+<tr><th>Page</th><th>Embedded at</th></tr>
+<tr><td><code class="file">web/index.html</code></td><td>the hub (standalone)</td></tr>
+<tr><td><code class="file">web/01-forward-kinematics.html</code></td><td><a href="#s3">Forward kinematics</a></td></tr>
+<tr><td><code class="file">web/02-differential-ik.html</code></td><td><a href="#s5">Differential IK</a></td></tr>
+<tr><td><code class="file">web/03-arm-3d.html</code></td><td><a href="#s6">The discrete-time loop</a></td></tr>
+<tr><td><code class="file">web/04-webcam-teleop.html</code></td><td><a href="#s8">Frames and the clutch</a></td></tr>
+<tr><td><code class="file">web/05-trajectory-tracking.html</code></td><td>the opening demo</td></tr>
 </table>
-
-<p>So when page 2 thrashes at <code>gain·dt ≥ 2</code>, that is not a
-simulation of the §5 pitfall — it <em>is</em> the §5 pitfall, the same one
-<code>run_real.py</code>'s <code>--rate</code> gate refuses to stream to a
-robot.</p>
-
-<h3>§11.2 Measured geometry, never retyped:
-<code class="file">src/teleop/tools/export_chain.py</code></h3>
-
-<p>Pages 3 and 4 need the robot's true geometry. Numbers typed by hand drift;
-so <code>uv run export-chain</code> loads the actual MuJoCo model, zeroes the
-arm joints, and <em>measures</em> each arm as a serial chain of joint frames —
-fixed offset, rotation axis, limits, home angle — into
-<code>web/chains/k1.json</code> and <code>t1.json</code> (gitignored, like the
-vendor models they derive from). Before writing, it runs its own FK over the
-JSON at random in-limit poses and compares against MuJoCo:
-the export only succeeds below 10⁻⁹ m disagreement (in practice ~10⁻¹⁵ —
-machine precision; <code>tests/test_export_chain.py</code> keeps it that way).
-The browser-side twin of that reference FK is
-<code>web/js/chain.js</code>.</p>
-
-<h3>§11.3 The capstone: webcam teleoperation
-(<code class="file">src/teleop/sources/webcam.py</code>)</h3>
-
-<p>The webcam page works standalone — hand in, in-page robot out. But its real
-lesson is the bridge: <code>uv run test-in-sim --source webcam</code> starts
-<code>WebcamSource</code>, which <strong>inherits the entire HTTPS/WebSocket
-server, certificate, watchdog and clutch from the Pico source</strong> and
-changes exactly two things: the page it serves (the hand-tracking page, plus
-the <code>web/</code> files it imports) and the printed instructions. The
-browser sends the same <code>{pos, quat_xyzw, grip, trigger}</code> JSON as
-the headset, with the <em>pinch gesture</em> (thumb tip on index tip, with
-hysteresis so it doesn't flicker) standing in for the grip button. By the
-time Python sees a message, a webcam wrist and a VR controller are
-indistinguishable — that is the <code>TargetSource</code> interface doing its
-job.</p>
-
-<p>Honest engineering the page makes visible: a single camera cannot measure
-<strong>depth</strong>, so <code>web/js/hands.js</code> estimates it from
-apparent hand size (span shrinks ∝ 1/distance) — coarse, but the clutch only
-consumes <em>deltas</em>, so it works; raw landmarks <strong>jitter</strong>,
-so a One-Euro filter smooths them (toggle it off and watch the target buzz);
-tracking <strong>drops</strong>, so the §8 watchdog freezes the targets after
-0.5 s of silence.</p>
-
-<p>The page uses the browser's <em>default</em> camera, on purpose — camera
-management is the browser's job, not the lesson's. If a machine has several
-cameras (or a depth camera whose infrared/depth streams enumerate alongside
-its color sensor and render gray), the student picks the right one in the
-browser's own site settings — in Chrome, the camera icon in the address bar —
-and reloads.</p>
-
-<div class="box note"><span class="tag">Safety</span> A pinch detected by a
-camera is <em>not</em> a hardware-grade deadman — one misdetection and the
-"button" is pressed without your consent. <code>test-in-real</code> therefore
-accepts <code>--source webcam</code> only with <code>--robot dryrun</code>:
-the §9 argparse gate now reads "only pico, with its physical grip button, may
-drive real motors". The webcam path earns sim privileges, not hardware
-privileges.</div>
-
-<div class="box try"><span class="tag">Try it</span> Run
-<code>uv run test-in-sim --source webcam</code>, open the printed
-<code>https://…:8443</code> URL on the same machine, start the camera, pinch —
-and watch both robots (the in-page preview and the MuJoCo viewer) follow the
-same hand. Then cover the camera mid-motion: both freeze, for the same §8
-reason. One protocol, two renderers, zero special cases.</div>
-
-<p>Two tiny tools round it off:
-<code class="file">src/teleop/tools/serve_web.py</code>
-(<code>uv run serve-web</code>) is a ~40-line stdlib static server — needed
-because ES-module imports and <code>fetch()</code> don't work from
-<code>file://</code> URLs, and the camera requires a secure context
-(<code>http://localhost</code> qualifies). And
-<code>tests/test_webcam_bridge.py</code> drives a fake browser through the
-whole bridge: pinch semantics, the watchdog, and that the static server
-refuses to leak anything outside <code>web/</code>.</p>
+<table>
+<tr><th>Browser module</th><th>Mirrors</th></tr>
+<tr><td><code class="file">web/js/quat.js</code></td><td><code>src/teleop/quat.py</code>: wxyz quaternions</td></tr>
+<tr><td><code class="file">web/js/chain.js</code></td><td>MuJoCo's FK + jacobian, eqs (3.1), (5.3)</td></tr>
+<tr><td><code class="file">web/js/ik3d.js</code></td><td><code>src/teleop/ik.py</code>: same algorithm, same defaults (gain 12, λ 0.05, cap 4 rad/s)</td></tr>
+<tr><td><code class="file">web/js/mapping.js</code></td><td><code>src/teleop/mapping.py</code>: frame map + clutch</td></tr>
+<tr><td><code class="file">web/js/filters.js</code></td><td>the One-Euro filter, eq (11.1)</td></tr>
+<tr><td><code class="file">web/js/hands.js</code></td><td>the headset's job, from a webcam: landmarks → wrist "controllers", depth from apparent hand size, pinch with hysteresis</td></tr>
+<tr><td><code class="file">web/js/robotview.js</code></td><td>the viewer's job: the measured meshes (three.js, vendored in <code>web/vendor/</code>), draggable cubes, mirror camera</td></tr>
+</table>
+</details>
 
 <footer>
-<p>The ik-teleop lesson · this file is the single code↔teaching mapping required
-by AGENTS.md; every code change must update it, and
-<code>uv run check-lesson</code> enforces that. Code is MIT-licensed; the
-Booster K1 and T1 models are BSD-3-Clause (a LICENSE file ships with each
-download); three.js (vendored in <code>web/vendor/</code>) is MIT.</p>
+<p>The ik-teleop lesson · this file is the single code↔teaching mapping
+required by AGENTS.md; <code>uv run check-lesson</code> enforces it. Code is
+MIT-licensed; the Booster K1 and T1 models are BSD-3-Clause; three.js
+(vendored) is MIT.</p>
 </footer>
 
 </main>
+
+<script>
+/* Size each embedded demo to its content, so it reads as part of the page
+   (no inner scrollbar, no resize handle). Same-origin, so we can measure. */
+for (const frame of document.querySelectorAll("figure.demo iframe")) {
+  const fit = () => {
+    const doc = frame.contentDocument;
+    if (doc && doc.body) frame.style.height = (doc.documentElement.scrollHeight + 2) + "px";
+  };
+  const watch = () => {
+    fit();
+    const doc = frame.contentDocument;
+    if (doc && "ResizeObserver" in window) new ResizeObserver(fit).observe(doc.documentElement);
+  };
+  frame.addEventListener("load", watch);
+  if (frame.contentDocument && frame.contentDocument.readyState === "complete"
+      && frame.contentDocument.body) watch();
+}
+</script>
 </body>
 </html>

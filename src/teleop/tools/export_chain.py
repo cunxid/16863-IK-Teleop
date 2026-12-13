@@ -87,6 +87,146 @@ def chain_for_spec(spec: RobotSpec) -> dict:
     }
 
 
+def visual_for_spec(spec: RobotSpec, chain: dict) -> tuple[dict, bytes]:
+    """Measure the robot's *visual* mesh geoms for the web pages.
+
+    Returns (manifest, mesh_bytes): the manifest lists every visual part with
+    its attachment — ``static`` (torso/legs/head at the reference pose) or an
+    (arm, joint-index) pair with the part's pose relative to that joint frame
+    — and byte ranges into one binary blob of float32 vertices + uint32 faces
+    per unique mesh. The web viewer re-poses arm parts from the same joint
+    frames web/js/chain.js computes, so the browser shows the real robot.
+    """
+    robot = Robot(spec)
+    model, data = robot.model, robot.data
+
+    # Same reference configuration as chain_for_spec: base at home height,
+    # every joint angle zero — chain frame j at q=0 equals the measured frame.
+    mujoco.mj_resetData(model, data)
+    base_adr = model.jnt_qposadr[model.joint(spec.base_joint).id]
+    data.qpos[base_adr + 2] = spec.home_base_height
+    mujoco.mj_forward(model, data)
+
+    # Joint frames at reference, keyed by joint name (origin at the anchor,
+    # orientation of the joint's body) — identical to the chain export.
+    ref_frame: dict[tuple[str, int], tuple[np.ndarray, np.ndarray]] = {}
+    arm_of_joint: dict[int, tuple[str, int]] = {}
+    for arm_spec in spec.arms:
+        for idx, name in enumerate(arm_spec.joint_names):
+            jid = model.joint(name).id
+            body = data.body(model.jnt_bodyid[jid])
+            ref_frame[(arm_spec.name, idx)] = (data.xanchor[jid].copy(),
+                                               body.xmat.reshape(3, 3).copy())
+            arm_of_joint[jid] = (arm_spec.name, idx)
+
+    def deepest_arm_joint(body_id: int) -> tuple[str, int] | None:
+        """Walk ancestors from the geom's body up: the first arm joint met is
+        the deepest one, i.e. the last chain frame that moves this body."""
+        b = body_id
+        while b != 0:
+            adr, num = model.body_jntadr[b], model.body_jntnum[b]
+            for j in range(adr + num - 1, adr - 1, -1):
+                if j in arm_of_joint:
+                    return arm_of_joint[j]
+            b = model.body_parentid[b]
+        return None
+
+    # Visual geoms: mesh-typed, not used for collision (vendor convention).
+    gids = [g for g in range(model.ngeom)
+            if model.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH
+            and model.geom_contype[g] == 0 and model.geom_conaffinity[g] == 0]
+    if not gids:  # fallback: every mesh geom
+        gids = [g for g in range(model.ngeom)
+                if model.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH]
+
+    blob = bytearray()
+    meshes: dict[str, dict] = {}
+    parts = []
+    for g in gids:
+        mid = model.geom_dataid[g]
+        name = model.mesh(mid).name
+        if name not in meshes:
+            va, vn = model.mesh_vertadr[mid], model.mesh_vertnum[mid]
+            fa, fn = model.mesh_faceadr[mid], model.mesh_facenum[mid]
+            verts = model.mesh_vert[va:va + vn].astype("<f4").tobytes()
+            faces = model.mesh_face[fa:fa + fn].astype("<u4").tobytes()
+            meshes[name] = {"vOff": len(blob), "vCount": int(vn),
+                            "fOff": len(blob) + len(verts), "fCount": int(fn)}
+            blob += verts + faces
+        rgba = (model.mat_rgba[model.geom_matid[g]]
+                if model.geom_matid[g] >= 0 else model.geom_rgba[g])
+        gpos = data.geom_xpos[g].copy()
+        gmat = data.geom_xmat[g].reshape(3, 3).copy()
+        attach = deepest_arm_joint(model.geom_bodyid[g])
+        if attach is None:
+            parts.append({"mesh": name, "rgba": np.asarray(rgba).tolist(),
+                          "attach": "static", "pos": gpos.tolist(),
+                          "quat": quat.from_matrix(gmat).tolist()})
+        else:
+            arm_name, idx = attach
+            jpos, jmat = ref_frame[(arm_name, idx)]
+            parts.append({"mesh": name, "rgba": np.asarray(rgba).tolist(),
+                          "attach": {"arm": arm_name, "joint": idx},
+                          "pos": (jmat.T @ (gpos - jpos)).tolist(),
+                          "quat": quat.from_matrix(jmat.T @ gmat).tolist()})
+
+    manifest = {
+        "robot": spec.name,
+        "source": f"measured from {spec.model_file} by `uv run export-chain`",
+        "bin": f"{spec.name}_meshes.bin",
+        "meshes": meshes,
+        "parts": parts,
+    }
+    return manifest, bytes(blob)
+
+
+def visual_self_check(spec: RobotSpec, chain: dict, manifest: dict,
+                      samples: int = 3) -> float:
+    """Worst disagreement [m] between chain-frame-posed arm parts and MuJoCo's
+    own geom poses, over random in-limit arm configurations."""
+    robot = Robot(spec)
+    model, data = robot.model, robot.data
+    mujoco.mj_resetData(model, data)
+    base_adr = model.jnt_qposadr[model.joint(spec.base_joint).id]
+    data.qpos[base_adr + 2] = spec.home_base_height
+    geom_by_mesh_arm = {}
+    for g in range(model.ngeom):
+        if model.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH:
+            geom_by_mesh_arm.setdefault(model.mesh(model.geom_dataid[g]).name, g)
+
+    rng = np.random.default_rng(1)
+    worst = 0.0
+    for _ in range(samples):
+        qs = {}
+        for arm in robot.arms.values():
+            qs[arm.name] = rng.uniform(arm.joint_min, arm.joint_max)
+            data.qpos[arm.qpos_ids] = qs[arm.name]
+        mujoco.mj_forward(model, data)
+        frames = {name: fk_frames(chain, name, qs[name]) for name in qs}
+        for part in manifest["parts"]:
+            if part["attach"] == "static":
+                continue
+            arm, idx = part["attach"]["arm"], part["attach"]["joint"]
+            fpos, fquat = frames[arm][idx]
+            pred = fpos + quat.rotate(fquat, np.array(part["pos"]))
+            g = geom_by_mesh_arm[part["mesh"]]
+            worst = max(worst, float(np.linalg.norm(pred - data.geom_xpos[g])))
+    return worst
+
+
+def fk_frames(chain: dict, arm: str, q: np.ndarray) -> list[tuple[np.ndarray, np.ndarray]]:
+    """World (pos, quat) of every joint frame — mirrors web/js/chain.js."""
+    pos = np.array(chain["base"]["pos"])
+    rot = np.array(chain["base"]["quat"])
+    frames = []
+    for joint, angle in zip(chain["arms"][arm]["joints"], q, strict=True):
+        pos = pos + quat.rotate(rot, np.array(joint["offset_pos"]))
+        rot = quat.mul(rot, np.array(joint["offset_quat"]))
+        rot = quat.mul(rot, quat.from_axis_angle(np.array(joint["axis"]), angle))
+        frames.append((pos, rot))
+    return frames
+
+
 def fk_palm(chain: dict, arm: str, q: np.ndarray) -> np.ndarray:
     """Palm world position from a chain dict — the reference implementation
     of the JSON's semantics; ``web/js/chain.js`` mirrors this line for line."""
@@ -138,6 +278,17 @@ def main() -> None:
         out = CHAINS_DIR / f"{name}.json"
         out.write_text(json.dumps(chain, indent=1), encoding="utf-8")
         print(f"{name}: wrote {out.relative_to(REPO_ROOT)} (self-check error {error:.1e} m)")
+
+        manifest, blob = visual_for_spec(spec, chain)
+        verror = visual_self_check(spec, chain, manifest)
+        if verror > 1e-9:
+            raise SystemExit(f"{name}: visual poses disagree with MuJoCo by {verror:.2e} m")
+        (CHAINS_DIR / manifest["bin"]).write_bytes(blob)
+        vout = CHAINS_DIR / f"{name}_visual.json"
+        vout.write_text(json.dumps(manifest), encoding="utf-8")
+        print(f"{name}: wrote {vout.relative_to(REPO_ROOT)} + {manifest['bin']} "
+              f"({len(manifest['parts'])} parts, {len(blob) / 1e6:.1f} MB, "
+              f"self-check error {verror:.1e} m)")
 
 
 if __name__ == "__main__":

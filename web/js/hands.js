@@ -69,10 +69,12 @@ export class HandTracker {
     const allHandedness = result.handednesses ?? result.handedness ?? [];
 
     result.landmarks.forEach((lm, i) => {
-      // MediaPipe labels assume a MIRRORED (selfie) image; we feed it raw
-      // camera frames, so the labels come out flipped — flip them back.
+      // MediaPipe tasks-vision reports handedness for the hand as filmed
+      // (measured: "Right" for the user's right hand on a raw, unmirrored
+      // stream) — use the label directly. The "swap hands" toggle covers
+      // cameras/drivers that pre-mirror the stream.
       const label = allHandedness[i]?.[0]?.categoryName ?? "Left";
-      let hand = label === "Left" ? "right" : "left";
+      let hand = label === "Left" ? "left" : "right";
       if (this.swapHands) hand = hand === "left" ? "right" : "left";
 
       // Apparent hand span in image units (y-normalized; x scaled by aspect).

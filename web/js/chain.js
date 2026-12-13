@@ -36,7 +36,7 @@ export function fkArm(chain, armName, q) {
     pos = add(pos, quat.rotate(rot, joint.offset_pos));          // fixed offset...
     rot = quat.mul(rot, joint.offset_quat);
     rot = quat.mul(rot, quat.fromAxisAngle(joint.axis, q[i]));   // ...then the joint turns
-    joints.push({ name: joint.name, pos, axisWorld: quat.rotate(rot, joint.axis) });
+    joints.push({ name: joint.name, pos, rot, axisWorld: quat.rotate(rot, joint.axis) });
   });
   return { joints, palm: add(pos, quat.rotate(rot, chain.arms[armName].ee)), palmQuat: rot };
 }

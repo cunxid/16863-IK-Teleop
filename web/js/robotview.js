@@ -1,10 +1,12 @@
-/* A small three.js view of the robot — used by the 3D IK page and the webcam
- * teleop page.
+/* A small three.js view of the robot — used by the 3D IK, webcam-teleop and
+ * trajectory pages.
  *
  * It draws the *measured* kinematic chain (web/chains/*.json) as spheres at
- * the joint anchors and cylinders for the links — deliberately not the vendor
- * meshes: the skeleton IS the lesson (you can see every joint the IK talks
- * about), and the official meshes stay where the license put them.
+ * the joint anchors and cylinders for the links, and — when export-chain has
+ * also written the visual export ({robot}_visual.json + {robot}_meshes.bin,
+ * the real mesh geometry measured out of the MuJoCo model) — the actual robot
+ * body, re-posed every frame from the same chain FK the IK uses. Call
+ * `view.loadMeshes(robot)`; without the files the skeleton remains.
  *
  * Frames: MuJoCo is z-up, three.js is y-up. Everything robot-related lives in
  * one group (`mjWorld`) rotated −90° about x, so inside it we can use MuJoCo
@@ -16,6 +18,7 @@
 
 import * as THREE from "../vendor/three.module.min.js";
 import { fkArm, homeAngles, add } from "./chain.js";
+import * as quat from "./quat.js";
 
 export const TARGET_COLORS = { left: 0xe64535, right: 0x33b352 };
 const LINK_COLOR = 0x8d96a0, JOINT_COLOR = 0x39414b, PALM_COLOR = 0x2f81f7;
@@ -48,7 +51,9 @@ export class RobotView {
     /* Orbit camera (minimal, no library): drag = orbit, wheel = zoom. */
     const baseZ = chain.base.pos[2];
     this.lookAt = new THREE.Vector3(0, baseZ + 0.25, 0); // three.js coords (y up)
-    this.orbit = { theta: 2.2, phi: 1.25, radius: 2.0 };
+    /* theta = π/2 puts the camera on the robot's +x side: the robot faces
+     * you, mirror-style — the natural view for webcam teleop. Drag to orbit. */
+    this.orbit = { theta: Math.PI / 2, phi: 1.25, radius: 2.0 };
     this.camera = new THREE.PerspectiveCamera(42, 1, 0.01, 50);
     this._applyOrbit();
     this._wirePointer(container);
@@ -94,6 +99,7 @@ export class RobotView {
     poseSegment(trunk, pelvis, add(neck, [0, 0, 0.03]));
     const head = this._sphere(0.065, JOINT_COLOR);
     head.position.set(neck[0], neck[1], neck[2] + 0.14);
+    this._trunkParts = [trunk, head];
     this.updateArms();
   }
 
@@ -127,7 +133,69 @@ export class RobotView {
       m.palm.position.set(...fk.palm);
       this._lastFk = this._lastFk || {};
       this._lastFk[arm] = fk;
+
+      /* Real-mesh parts: world = joint frame ∘ (fixed relative transform),
+       * with the exact frames the chain FK just computed. */
+      if (this.visualParts) {
+        for (const part of this.visualParts[arm]) {
+          const f = fk.joints[part.joint];
+          const p = add(f.pos, quat.rotate(f.rot, part.pos));
+          const r = quat.mul(f.rot, part.quat);
+          part.mesh.position.set(...p);
+          part.mesh.quaternion.set(r[1], r[2], r[3], r[0]); // wxyz → three's xyzw
+        }
+      }
     }
+  }
+
+  /* Load the measured mesh export and swap the skeleton for the real robot.
+   * Silently keeps the skeleton if the visual files are missing. */
+  async loadMeshes(robot) {
+    let manifest, buf;
+    try {
+      const m = await fetch(`chains/${robot}_visual.json`);
+      if (!m.ok) return false;
+      manifest = await m.json();
+      const b = await fetch(`chains/${manifest.bin}`);
+      if (!b.ok) return false;
+      buf = await b.arrayBuffer();
+    } catch { return false; }
+
+    const geometries = {};
+    for (const [name, m] of Object.entries(manifest.meshes)) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position",
+        new THREE.BufferAttribute(new Float32Array(buf, m.vOff, m.vCount * 3), 3));
+      g.setIndex(new THREE.BufferAttribute(new Uint32Array(buf, m.fOff, m.fCount * 3), 1));
+      g.computeVertexNormals();
+      geometries[name] = g;
+    }
+
+    this.visualParts = { left: [], right: [] };
+    for (const part of manifest.parts) {
+      const [r, g, b, a] = part.rgba;
+      const mesh = new THREE.Mesh(geometries[part.mesh],
+        new THREE.MeshStandardMaterial({
+          color: new THREE.Color(r, g, b), roughness: 0.55, metalness: 0.15,
+          transparent: a < 1, opacity: a }));
+      this.mjWorld.add(mesh);
+      if (part.attach === "static") {
+        mesh.position.set(...part.pos);
+        mesh.quaternion.set(part.quat[1], part.quat[2], part.quat[3], part.quat[0]);
+      } else {
+        this.visualParts[part.attach.arm].push(
+          { mesh, joint: part.attach.joint, pos: part.pos, quat: part.quat });
+      }
+    }
+
+    /* The real body replaces the teaching skeleton (targets stay). */
+    for (const arm of ["left", "right"]) {
+      const m = this.armMeshes[arm];
+      for (const o of [...m.joints, ...m.links, m.palm]) o.visible = false;
+    }
+    if (this._trunkParts) for (const o of this._trunkParts) o.visible = false;
+    this.updateArms();
+    return true;
   }
 
   palm(arm) { return this._lastFk[arm].palm; }

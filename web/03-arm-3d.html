@@ -21,6 +21,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>3 · The real arm in 3D — ik-teleop playgrounds</title>
   <link rel="stylesheet" href="style.css">
+  <script>if (window.self !== window.top) document.documentElement.classList.add("embedded");</script>
 </head>
 <body>
 <nav class="top">
@@ -67,8 +68,8 @@ drawing of it.</p>
     <strong>Joint angles vs limits</strong>
     <div id="bars"></div>
     <p style="font-size: 0.9rem; color: var(--muted);">Vendor joint names,
-    verbatim — note the K1's odd <code>aa</code> prefixes (lesson §2 explains
-    why we never "fix" them), and that <code>elbow_pitch</code> is really
+    verbatim — note the K1's odd <code>aa</code> prefixes (vendor names are kept
+    verbatim, never "fixed"), and that <code>elbow_pitch</code> is really
     forearm <em>pronation</em>: watch its bar while you drag — position
     tracking barely needs it, so the nullspace parks it near home.</p>
   </div>
@@ -127,6 +128,7 @@ try {
 }
 
 const view = new RobotView($("viewport"), chain, { onTargetMoved: () => {} });
+view.loadMeshes(robot);   // real measured meshes when exported; skeleton otherwise
 
 /* Per-arm state: the orientation each palm has at HOME is the target for the
    DoF-budget demo ("hold the orientation you started with"). */

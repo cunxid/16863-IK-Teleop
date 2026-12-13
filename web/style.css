@@ -31,6 +31,17 @@ code, kbd {
   border-radius: 5px; padding: 0.08em 0.35em;
 }
 
+/* Embed mode: when a page runs inside the lesson's iframe, the lesson's own
+   text replaces this page's chrome and prose — show only the interactive
+   region (everything before the first h2). The class is set by a one-line
+   script in each page's <head>. */
+html.embedded nav.top,
+html.embedded main > h1,
+html.embedded main > p.subtitle,
+html.embedded main > h2,
+html.embedded main > h2 ~ * { display: none !important; }
+html.embedded main { max-width: none; padding: 0.4rem 0.6rem 0.6rem; }
+
 /* Top navigation shared by every page. */
 nav.top {
   display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; align-items: baseline;
@@ -68,6 +79,9 @@ button:hover { border-color: var(--accent); color: var(--accent); }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.primary:hover { filter: brightness(1.1); color: #fff; }
 button:disabled { opacity: 0.45; cursor: default; }
+
+/* The hidden attribute must win over any display rule below (e.g. .chip). */
+[hidden] { display: none !important; }
 
 /* Status chips (tracking / clutch / bridge states). */
 .chip {

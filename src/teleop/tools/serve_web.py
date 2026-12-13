@@ -24,13 +24,24 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from teleop import REPO_ROOT
 
 
+class FreshHandler(SimpleHTTPRequestHandler):
+    """Static files, but never cached: students edit the pages and reload."""
+
+    def end_headers(self) -> None:
+        self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Serve the web/ playgrounds on localhost.")
     parser.add_argument("--port", type=int, default=8000, help="HTTP port (default: 8000)")
     args = parser.parse_args()
 
-    handler = partial(SimpleHTTPRequestHandler, directory=str(REPO_ROOT))
-    with ThreadingHTTPServer(("0.0.0.0", args.port), handler) as server:
+    handler = partial(FreshHandler, directory=str(REPO_ROOT))
+    # Loopback only: the pages are for this machine's browser, and the webcam
+    # page needs a secure context anyway (http://localhost qualifies; a LAN
+    # address would not), so a wider bind buys nothing.
+    with ThreadingHTTPServer(("127.0.0.1", args.port), handler) as server:
         print(f"Playgrounds:  http://localhost:{args.port}/web/")
         print(f"Lesson:       http://localhost:{args.port}/lesson/   (Ctrl+C to stop)")
         print("Tip: the 3D pages need  uv run export-chain  once (after setup-assets).")

@@ -91,7 +91,7 @@ def test_bridge_serves_the_playground_files(source: WebcamSource):
 
     status, ctype, body = get("/")
     assert status == 200 and ctype.startswith("text/html")
-    assert b"drive the simulator" in body  # it is the webcam page, not the WebXR one
+    assert b"drive the MuJoCo simulator" in body  # the webcam page, not the WebXR one
 
     status, ctype, _ = get("/js/mapping.js")
     assert status == 200 and ctype.startswith("text/javascript")

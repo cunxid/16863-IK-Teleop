@@ -22,6 +22,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>4 · Webcam teleop — ik-teleop playgrounds</title>
   <link rel="stylesheet" href="style.css">
+  <script>if (window.self !== window.top) document.documentElement.classList.add("embedded");</script>
 </head>
 <body>
 <nav class="top">
@@ -36,10 +37,11 @@
 <main>
 
 <h1>Teleoperate the robot with your bare hands</h1>
-<p class="subtitle">Start the camera, <strong>pinch</strong> (thumb touches
-index finger) to grab a hand, move, open your fingers to let go — the clutch
-freezes the target, you reposition, pinch again. Just like the VR grip
-button, minus the VR.</p>
+<p class="subtitle">The robot faces you, like a mirror: your right hand drives
+the arm on the same side of the screen, and pushing toward the camera pushes
+its hand toward you. <strong>Pinch</strong> (thumb touches index finger) to
+grab, move, open your fingers to let go — the clutch freezes the target, you
+reposition, pinch again. Just like the VR grip button, minus the VR.</p>
 
 <div class="panel controls">
   <button id="startBtn" class="primary">▶ start camera</button>
@@ -53,14 +55,15 @@ button, minus the VR.</p>
     <span class="value" id="scalev"></span></label>
   <label><input id="filterOn" type="checkbox" checked> One-Euro filter</label>
   <label><input id="swapHands" type="checkbox"> swap hands</label>
-  <button id="connectBtn" disabled>🔌 drive the simulator</button>
+  <button id="connectBtn" disabled hidden
+          title="Only offered when this page is served by the Python bridge (test-in-sim --source webcam)">🔌 also drive the MuJoCo simulator</button>
 </div>
 
 <div class="statusbar">
   <span class="chip" id="camChip">camera off</span>
   <span class="chip" id="leftChip">left: —</span>
   <span class="chip" id="rightChip">right: —</span>
-  <span class="chip" id="bridgeChip">bridge: not connected</span>
+  <span class="chip" id="bridgeChip" hidden>sim bridge: off</span>
 </div>
 
 <div class="split" style="margin-top: 0.8rem;">
@@ -78,8 +81,11 @@ button, minus the VR.</p>
 <h2>How your hand becomes a target (and what's honest about it)</h2>
 <ul>
   <li><strong>Left/right camera motion</strong> is easy: the wrist landmark,
-      back-projected to meters. The view is mirrored, so the robot moves like
-      your reflection.</li>
+      back-projected to meters. Both panes are mirrors — the camera view, and
+      the robot, which faces you and moves like your reflection (your right
+      hand = its left arm, on the same screen side). The Python bridge still
+      receives the unmirrored §8 convention, because a real robot is driven
+      from behind, not from a mirror.</li>
   <li><strong>Depth is the hard one</strong> — a single camera cannot measure
       it. We use apparent size: your hand's image span shrinks ∝ 1/distance,
       so moving the hand toward the camera reads as "forward". It is coarse
@@ -104,21 +110,17 @@ can't track hands), pick the right one in the browser itself: in Chrome,
 click the camera icon in the address bar — or Site settings → Camera — select
 your normal color webcam, then reload.</div>
 
+<section id="bridgeSection" hidden>
 <h2 id="bridge">Drive the actual MuJoCo simulator</h2>
-<p>This page speaks the same WebSocket JSON as the VR headset page, so the
-Python pipeline can't tell your webcam from a PICO controller. On the machine
-with the repo:</p>
-<pre class="mathbox">uv run test-in-sim --source webcam     # starts the HTTPS bridge + the viewer
-# then open the printed https://…:8443 URL (this very page, served by Python),
-# accept the self-signed-certificate warning once (lesson §8 explains why),
-# start the camera and press "drive the simulator".</pre>
-<p>The in-page robot keeps running as a preview; the MuJoCo robot follows the
-same pinches via <code>src/teleop/sources/webcam.py</code> — which inherits
-the entire server, watchdog and clutch from the Pico source. One protocol,
-two "controllers". (<code>test-in-real</code> accepts
-<code>--source webcam</code> too, but only with the dry-run robot: a pinch
-detected by a camera is not a hardware-grade deadman, so the argparse gate of
-lesson §9 keeps it off real motors.)</p>
+<p>You opened this page from the Python bridge's https URL, so the extra
+option lights up: this page speaks the same WebSocket JSON as the VR headset
+page, and the Python pipeline can't tell your webcam from a PICO controller —
+press the connect button above and the MuJoCo robot follows the same pinches
+via <code>src/teleop/sources/webcam.py</code>. One protocol, two
+"controllers". (<code>test-in-real</code> accepts <code>--source webcam</code>
+too, but only with the dry-run robot: a vision pinch is not a hardware-grade
+deadman.)</p>
+</section>
 
 <script type="module">
 "use strict";
@@ -130,6 +132,16 @@ import { OneEuroVec3 } from "./js/filters.js";
 import { xrToMj, Clutch } from "./js/mapping.js";
 
 const $ = (id) => document.getElementById(id);
+
+/* The sim bridge exists only when Python serves this page over https
+   (test-in-sim --source webcam). On the plain web the page is complete in
+   itself — camera in, in-page robot out — so hide the bridge UI entirely. */
+if (location.protocol === "https:") {
+  $("connectBtn").hidden = false;
+  $("bridgeChip").hidden = false;
+  $("bridgeSection").hidden = false;
+}
+
 const robot = new URLSearchParams(location.search).get("robot") ?? "k1";
 $("robotSel").value = robot;
 $("robotSel").addEventListener("change", () => (location.search = `?robot=${$("robotSel").value}`));
@@ -143,6 +155,7 @@ let view = null;
 try {
   const chain = await loadChain(robot);
   view = new RobotView($("viewport"), chain, { onTargetMoved: null });
+  view.loadMeshes(robot);   // real measured meshes when exported; skeleton otherwise
   view.chain = chain;
 } catch (err) {
   $("chainNotice").hidden = false;
@@ -185,13 +198,13 @@ let ws = null;
 $("connectBtn").addEventListener("click", () => {
   if (ws) { ws.close(); return; }
   if (location.protocol !== "https:") {
-    setChip("bridgeChip", "bridge needs the https:// URL printed by test-in-sim --source webcam", "err");
+    setChip("bridgeChip", "bridge unavailable on this origin", "err");
     return;
   }
   // Served by the Python bridge ⇒ the WebSocket lives at the same host.
   ws = new WebSocket(`wss://${location.host}/ws`);
   ws.onopen = () => { setChip("bridgeChip", "driving the simulator", "ok"); $("connectBtn").textContent = "🔌 disconnect"; };
-  ws.onclose = () => { ws = null; setChip("bridgeChip", "bridge: not connected", ""); $("connectBtn").textContent = "🔌 drive the simulator"; };
+  ws.onclose = () => { ws = null; setChip("bridgeChip", "sim bridge: off", ""); $("connectBtn").textContent = "🔌 also drive the MuJoCo simulator"; };
   ws.onerror = () => ws && ws.close();
 });
 
@@ -210,22 +223,30 @@ function frame(dt, nowMs) {
     drawOverlay(overlay, hands);
   }
 
-  for (const arm of ["left", "right"]) {
-    const sample = hands[arm];
+  /* Mirror mode: the in-page robot FACES you, so it behaves like your
+   * reflection — your right hand drives the arm on the same screen side (the
+   * robot's LEFT arm), and your left-right motion is sign-flipped. Depth is
+   * untouched: hand toward the camera = robot hand toward you. The bridge
+   * stream below stays unmirrored — the Python pipeline keeps the §8
+   * behind-the-robot convention. */
+  for (const hand of ["left", "right"]) {
+    const arm = hand === "left" ? "right" : "left";   // mirror: same screen side
+    const sample = hands[hand];
     let target;
     if (sample) {
-      lastSeen[arm] = nowMs;
-      const posXR = $("filterOn").checked ? filters[arm].filter(sample.posXR, nowMs / 1000) : sample.posXR;
+      lastSeen[hand] = nowMs;
+      const posXR = $("filterOn").checked ? filters[hand].filter(sample.posXR, nowMs / 1000) : sample.posXR;
       sample.posXRf = posXR;
-      target = clutches[arm].update(sample.pinch, xrToMj(posXR)); // deadman: move only while pinching
-      setChip(arm + "Chip", `${arm}: ${sample.pinch ? "PINCHED — driving" : "open (frozen)"}`,
+      const mirrored = [-posXR[0], posXR[1], posXR[2]]; // flip your-right ↔ your-left
+      target = clutches[arm].update(sample.pinch, xrToMj(mirrored)); // deadman: move only while pinching
+      setChip(hand + "Chip", `${hand}: ${sample.pinch ? "PINCHED — driving" : "open (frozen)"}`,
               sample.pinch ? "ok" : "");
     } else {
       // Watchdog: no fresh data ⇒ disengage the clutch, hold the target.
-      if (nowMs - lastSeen[arm] > STALE_AFTER_MS) {
+      if (nowMs - lastSeen[hand] > STALE_AFTER_MS) {
         clutches[arm].update(false, null);
-        filters[arm].reset();
-        setChip(arm + "Chip", `${arm}: not tracked`, lastSeen[arm] < 0 ? "" : "warn");
+        filters[hand].reset();
+        setChip(hand + "Chip", `${hand}: not tracked`, lastSeen[hand] < 0 ? "" : "warn");
       }
       target = clutches[arm].target;
     }

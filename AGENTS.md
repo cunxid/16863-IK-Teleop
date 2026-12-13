@@ -35,6 +35,18 @@ Concretely:
    model → forward kinematics → targets (mocap) → differential IK → sim loop →
    trajectory source → VR source → real robot.
 
+### The website spec: WEBSITE.md
+
+[`WEBSITE.md`](WEBSITE.md) is the **content and style source of truth for
+`lesson/index.html`**. It specifies the pedagogical model (Underactuated-
+Robotics-style: minimal prose, numbered MathML equations, inline SVG figures,
+embedded demos, measured-number example boxes), the design system, and the
+per-section content. Workflow: edit WEBSITE.md first, then make the HTML match
+it; after any working session that changes content or style decisions, update
+WEBSITE.md in the same change. Shared with collaborators: given only
+WEBSITE.md, they must be able to rebuild a site with the same style and
+information density.
+
 ## Code style for teaching
 
 - Clarity beats performance and beats abstraction. No metaprogramming, no
