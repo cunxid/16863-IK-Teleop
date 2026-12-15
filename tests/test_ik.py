@@ -1,10 +1,9 @@
-"""IK convergence tests on the real robot models (headless, no viewer).
+"""IK convergence tests on the K1 model (headless, no viewer).
 
-These need the downloaded models; run ``uv run setup-assets`` first.
+These need the downloaded model; run ``uv run setup-assets`` first.
 They are the closest thing to a proof that the math in ik.py is right:
 ask for a reachable point, step the IK, and measure that we actually get
-there. Every test runs on both robots (K1 and T1). Both track position
-only (4-DoF arms — lesson §5's DoF budget), so orientation assertions
+there. The K1 tracks position only (4-DoF arms — lesson §5's DoF budget), so orientation assertions
 check that target rotations are *ignored*.
 """
 
@@ -14,18 +13,17 @@ import numpy as np
 import pytest
 
 from teleop import ik
-from teleop.robot import SPECS, Robot
+from teleop.robot import K1, Robot
 from tests.test_quat import axis_angle
 
 DT = 1.0 / 60.0
 
 
-@pytest.fixture(params=sorted(SPECS))
-def robot(request) -> Robot:
-    spec = SPECS[request.param]
-    if not spec.scene_path().exists():
-        pytest.skip(f"{spec.name} model missing — run `uv run setup-assets` first")
-    r = Robot(spec)
+@pytest.fixture
+def robot() -> Robot:
+    if not K1.scene_path().exists():
+        pytest.skip("K1 model missing — run `uv run setup-assets` first")
+    r = Robot()
     r.reset()
     return r
 
@@ -69,7 +67,7 @@ def test_target_rotation_is_ignored(robot: Robot):
 def test_unreachable_target_stays_stable(robot: Robot):
     """Ask for the impossible: no NaNs, no limit violations, graceful straining."""
     frame = robot.targets()
-    frame.left.pos += np.array([0.5, 0.0, 0.5])  # far outside either arm's reach (K1 ~0.39 m, T1 ~0.5 m)
+    frame.left.pos += np.array([0.5, 0.0, 0.5])  # far outside the K1 arm's reach (~0.39 m)
     robot.set_targets(frame)
 
     run_ik(robot, 300)

@@ -16,7 +16,7 @@ dependencies = [
 # not a core dependency — install with `uv sync --extra real` (lesson §9).
 [project.optional-dependencies]
 real = [
-    "booster_robotics_sdk_python>=1.6.3 ; sys_platform == 'linux'",
+    "booster_robotics_sdk_python>=1.6.5 ; sys_platform == 'linux'",
 ]
 
 [project.scripts]

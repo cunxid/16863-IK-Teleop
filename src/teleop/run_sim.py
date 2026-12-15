@@ -24,7 +24,7 @@ import time
 import mujoco.viewer
 
 from teleop import ik
-from teleop.robot import SPECS, Robot
+from teleop.robot import Robot
 from teleop.sources import SOURCE_NAMES, TargetSource, make_source
 
 FPS = 60.0
@@ -35,8 +35,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Teleop the simulated robot (viewer or headless).")
     parser.add_argument("--source", choices=SOURCE_NAMES, default="trajectory",
                         help="where targets come from (default: scripted figure-8)")
-    parser.add_argument("--robot-spec", choices=sorted(SPECS), default="k1",
-                        help="which robot model to load")
     parser.add_argument("--scale", type=float, default=1.0,
                         help="pico/webcam modes: meters of target motion per meter of hand motion")
     parser.add_argument("--port", type=int, default=8443, help="pico/webcam modes: HTTPS/WSS port")
@@ -45,7 +43,7 @@ def main() -> None:
     parser.add_argument("--duration", type=float, default=10.0, help="headless run length [s]")
     args = parser.parse_args()
 
-    robot = Robot(SPECS[args.robot_spec])
+    robot = Robot()
     robot.reset()  # home pose; mocap targets snap onto the hands
 
     source = make_source(args.source, robot.targets(), scale=args.scale, port=args.port)

@@ -563,7 +563,7 @@ to stream to a robot.</figcaption>
 <iframe scrolling="no" src="../web/03-arm-3d.html" loading="lazy"
         title="3D arm IK playground"></iframe>
 <figcaption><span class="tag">Demo</span> The whole §5–§6 pipeline on the real
-geometry: the Booster K1/T1's measured 4-DoF arms in 3D. Drag the red/green
+geometry: the Booster K1's measured 4-DoF arms in 3D. Drag the red/green
 cubes, watch the joint-limit bars, flip "also track orientation" and see the
 DoF budget bite.
 <a href="../web/03-arm-3d.html">Open full page</a>.</figcaption>
@@ -731,13 +731,36 @@ already have:</p>
 <tr><td>1 Deadman</td><td>targets move only while the grip is physically held — the clutch (8.3)</td></tr>
 <tr><td>2 Watchdog</td><td>hand stream silent 0.5 s ⇒ clutches disengage, targets freeze, the robot holds</td></tr>
 <tr><td>3 Motion limits</td><td>joint-limit clip + speed cap (5.9)</td></tr>
-<tr><td>4 On-robot checks</td><td>the driver re-clamps to limits itself — never trust the caller</td></tr>
+<tr><td>4 Driver checks</td><td>re-clamp joint limits; reject failed writes and invalid or stale robot feedback; check initial arm response</td></tr>
 </table>
 
-<p>On takeover, commands blend for 2 s from the robot's <em>measured</em> arm
-pose to the IK's — a smoothstep again, so connecting never jumps. To close, a
-thought experiment: why does the watchdog freeze the <em>targets</em> rather
-than emergency-stopping the motors?</p>
+<p>On takeover, commands blend linearly for 2 s from the robot's
+<em>measured</em> arm pose to the IK's. This startup motion can occur before
+the first grip; keep the arm workspace clear. The driver first requests
+<code>UpperBodyCustomControl</code>; only a rejection with code 400 selects
+the legacy per-motor <code>weight</code> fallback. Weight 0 leaves a motor
+with the onboard controller; the vendor example caps our share at 0.5.
+Timeouts alone are retried; other rejections abort. On disconnect, weights
+fade from their last transmitted value to zero, or the RPC returns the arms.
+Cleanup also runs after startup errors, and additional Ctrl+C presses cannot
+interrupt it. The driver never requests damping.</p>
+
+<p>Publishing a command does not prove the robot accepted it. The feedback
+monitor keeps reading measured arm angles: invalid data or silence beyond
+0.5 s stops control. After the soft-start, a requested joint change of at
+least 0.1 rad must produce at least 0.01 rad of measured motion within 3 s,
+or the stream stops with a <em>no arm response</em> diagnostic. This confirms
+initial motion per requested joint, not exact tracking of later commands;
+legacy blending can leave a steady offset. Our lab K1
+(<code>v1.2.1.9-release</code>) rejected the takeover RPC and showed
+0.000 rad in a separate arm-command probe. Booster's
+<a href="https://docs.booster.tech/docs/developer-guide/cpp/rpc/motion/#firmware-compatibility">firmware compatibility table</a>
+requires <strong>v1.4.0.7 or newer</strong> for
+<code>UpperBodyCustomControl</code>: upgrading the Python SDK alone cannot
+add that robot-side API. Use a vendor update matched to the robot, preserve
+calibration and configuration, and support the robot during installation
+because the update stops motor force. To close, a thought experiment: why does the watchdog freeze the
+<em>targets</em> rather than emergency-stopping the motors?</p>
 
 <!-- ================================================================ s10 -->
 <h2 id="s10">Exercises and references</h2>
@@ -767,7 +790,7 @@ than emergency-stopping the motors?</p>
     (<a href="https://mujoco.readthedocs.io">mujoco.readthedocs.io</a>):
     forward kinematics, jacobians, mocap bodies.</li>
 <li><a href="https://github.com/BoosterRobotics/booster_assets">booster_assets</a>:
-    Booster Robotics' official K1 and T1 models (BSD-3-Clause).</li>
+    Booster Robotics' official K1 model (BSD-3-Clause).</li>
 <li>Booster's developer portal (docs.booster.tech) and
     <a href="https://github.com/BoosterRobotics/booster_robotics_sdk">SDK</a>
     (Apache-2.0).</li>
@@ -790,15 +813,20 @@ makes you want to see the real thing, open the folds below.</p>
 <details>
 <summary><strong>Getting started (three commands)</strong></summary>
 <pre><code>uv sync             # identical environment for every student (uv.lock is committed)
-uv run setup-assets # download the Booster K1/T1 models
+uv run setup-assets # download the Booster K1 model
 uv run test-in-sim  # the robot lifts its hands and draws a figure-8 ✨</code></pre>
+<p>The companion code uses one K1 model throughout: simulation, browser
+playgrounds and video rendering need no robot selector. Real mode defaults
+to <code>dryrun</code>; <code>--robot k1</code> enables hardware, and
+<code>--stand</code> requires that hardware backend. The IK brain and body
+therefore always use the same K1 joint names.</p>
 <p>Then <code>uv run serve-web</code> serves this lesson (with live demos) at
 <code>http://localhost:8000/lesson/</code>, <code>uv run export-chain</code>
 measures the arms into <code>web/chains/*.json</code> for the 3D pages
 (self-checked against MuJoCo below 10⁻⁹ m, in practice ~10⁻¹⁵;
 <code>tests/test_export_chain.py</code> keeps it that way),
 <code>uv run test-in-sim --source webcam</code> lets the webcam page drive the
-MuJoCo viewer, and <code>uv run test-in-real</code> streams to a robot
+MuJoCo viewer, and <code>uv run test-in-real</code> streams K1 joint targets
 (dry-run by default; <code>--robot k1 --stand</code> on real hardware).</p>
 </details>
 
@@ -807,10 +835,9 @@ MuJoCo viewer, and <code>uv run test-in-real</code> streams to a robot
 <table>
 <tr><th>File</th><th>One-line job</th><th>Section</th></tr>
 <tr><td><code class="file">pyproject.toml</code></td><td>Project definition: deps (mujoco, numpy, websockets, cryptography), command entry points</td><td>—</td></tr>
-<tr><td><code class="file">src/teleop/tools/setup_assets.py</code></td><td>Download the robot models (K1, T1), install the scenes</td><td>—</td></tr>
+<tr><td><code class="file">src/teleop/tools/setup_assets.py</code></td><td>Download the K1 model and install its scene</td><td>—</td></tr>
 <tr><td><code class="file">assets/scene_teleop_k1.xml</code></td><td>K1 scene: robot + floor + two mocap target cubes</td><td><a href="#s5">IK</a></td></tr>
-<tr><td><code class="file">assets/scene_teleop_t1.xml</code></td><td>T1 scene: same pattern, taller framing</td><td><a href="#s5">IK</a></td></tr>
-<tr><td><code class="file">src/teleop/robot.py</code></td><td>Load model, resolve joint indices, read/write targets, reset; one RobotSpec per robot</td><td><a href="#s3">FK</a></td></tr>
+<tr><td><code class="file">src/teleop/robot.py</code></td><td>Load model, resolve joint indices, read/write targets, reset; one K1 specification</td><td><a href="#s3">FK</a></td></tr>
 <tr><td><code class="file">src/teleop/quat.py</code></td><td>Quaternion helpers, eqs (3.2)–(3.4)</td><td><a href="#s3">FK</a></td></tr>
 <tr><td><code class="file">src/teleop/ik.py</code></td><td>Differential IK, eqs (5.1)–(5.9)</td><td><a href="#s5">IK</a></td></tr>
 <tr><td><code class="file">src/teleop/run_sim.py</code></td><td>The 60 Hz loop of §6 (+ headless smoke test)</td><td><a href="#s6">Loop</a></td></tr>
@@ -821,7 +848,9 @@ MuJoCo viewer, and <code>uv run test-in-real</code> streams to a robot
 <tr><td><code class="file">src/teleop/sources/webcam.py</code></td><td>Webcam source: same bridge, hand-tracking page, pinch = grip</td><td><a href="#s8">Clutch</a></td></tr>
 <tr><td><code class="file">src/teleop/run_real.py</code></td><td>Real mode: sim brain + 50 Hz streaming + the §9 gates</td><td><a href="#s9">Real</a></td></tr>
 <tr><td><code class="file">src/teleop/real_robot.py</code></td><td>Hardware interface: dry-run default + robot factory</td><td><a href="#s9">Real</a></td></tr>
-<tr><td><code class="file">src/teleop/booster.py</code></td><td>Real Booster driver (K1 + T1): soft start, re-clamp, arms only</td><td><a href="#s9">Real</a></td></tr>
+<tr><td><code class="file">src/teleop/booster.py</code></td><td>Real K1 driver: soft start, re-clamp, arms only</td><td><a href="#s9">Real</a></td></tr>
+<tr><td><code class="file">src/teleop/booster_commands.py</code></td><td>K1 motor map, target clamping, soft-start and arm-only message packing</td><td><a href="#s9">Real</a></td></tr>
+<tr><td><code class="file">src/teleop/booster_feedback.py</code></td><td>Measured takeover pose, feedback freshness, initial arm-response check</td><td><a href="#s9">Real</a></td></tr>
 <tr><td><code class="file">src/teleop/tools/check_lesson.py</code></td><td>Keeps code and lesson in sync</td><td>—</td></tr>
 <tr><td><code class="file">src/teleop/tools/render_videos.py</code></td><td>Render demo MP4s offscreen</td><td>—</td></tr>
 <tr><td><code class="file">src/teleop/tools/export_chain.py</code></td><td>Measure arm kinematics + visual meshes into web/chains/ (self-checked vs MuJoCo)</td><td>—</td></tr>
@@ -864,7 +893,7 @@ MuJoCo models by the export tool above.</p>
 <footer>
 <p>The ik-teleop lesson · this file is the single code↔teaching mapping
 required by AGENTS.md; <code>uv run check-lesson</code> enforces it. Code is
-MIT-licensed; the Booster K1 and T1 models are BSD-3-Clause; three.js
+MIT-licensed; the Booster K1 model is BSD-3-Clause; three.js
 (vendored) is MIT.</p>
 </footer>
 

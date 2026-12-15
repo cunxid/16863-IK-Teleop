@@ -1,12 +1,12 @@
-"""Export each robot's arm kinematics to JSON for the web playgrounds (lesson §11).
+"""Export the K1's arm kinematics to JSON for the web playgrounds (lesson §11).
 
 The interactive pages in ``web/`` re-implement forward kinematics and
 differential IK in a few dozen lines of JavaScript. They need the robot's
 geometry — where each arm joint sits, its rotation axis, its limits, the home
 pose. Retyping those numbers would let the pages drift away from the real
 model, so this tool *measures* them from the actual MuJoCo model and writes
-``web/chains/k1.json`` and ``web/chains/t1.json`` (gitignored, like the
-models they come from; run after ``uv run setup-assets``).
+``web/chains/k1.json`` (gitignored, like the
+model it comes from; run after ``uv run setup-assets``).
 
 The exported form is a serial chain of joint frames:
 
@@ -28,31 +28,31 @@ import mujoco
 import numpy as np
 
 from teleop import REPO_ROOT, quat
-from teleop.robot import SPECS, Robot, RobotSpec
+from teleop.robot import K1, Robot
 
 CHAINS_DIR = REPO_ROOT / "web" / "chains"
 
 
-def chain_for_spec(spec: RobotSpec) -> dict:
-    """Measure one robot's arm chains from its MuJoCo model (see module doc)."""
-    robot = Robot(spec)
+def measure_chain() -> dict:
+    """Measure the K1's arm chains from its MuJoCo model (see module doc)."""
+    robot = Robot()
     model, data = robot.model, robot.data
 
     # Reference configuration: base at its home height, EVERY joint at zero.
     # (Not the home *pose* — offsets between joint frames must be measured
     # with the joint angles themselves zeroed out.)
     mujoco.mj_resetData(model, data)
-    base_body_id = model.jnt_bodyid[model.joint(spec.base_joint).id]
-    base_adr = model.jnt_qposadr[model.joint(spec.base_joint).id]
-    data.qpos[base_adr + 2] = spec.home_base_height
+    base_body_id = model.jnt_bodyid[model.joint(K1.base_joint).id]
+    base_adr = model.jnt_qposadr[model.joint(K1.base_joint).id]
+    data.qpos[base_adr + 2] = K1.home_base_height
     mujoco.mj_forward(model, data)
 
     base_pos = data.body(base_body_id).xpos.copy()
     base_mat = data.body(base_body_id).xmat.reshape(3, 3).copy()
 
     arms: dict[str, dict] = {}
-    for arm_spec in spec.arms:
-        home = dict(spec.home_joint_angles)
+    for arm_spec in K1.arms:
+        home = dict(K1.home_joint_angles)
         prev_pos, prev_mat = base_pos, base_mat
         joints = []
         for name in arm_spec.joint_names:
@@ -80,14 +80,14 @@ def chain_for_spec(spec: RobotSpec) -> dict:
         }
 
     return {
-        "robot": spec.name,
-        "source": f"measured from {spec.model_file} by `uv run export-chain`",
+        "robot": K1.name,
+        "source": f"measured from {K1.model_file} by `uv run export-chain`",
         "base": {"pos": base_pos.tolist(), "quat": quat.from_matrix(base_mat).tolist()},
         "arms": arms,
     }
 
 
-def visual_for_spec(spec: RobotSpec, chain: dict) -> tuple[dict, bytes]:
+def measure_visuals(chain: dict) -> tuple[dict, bytes]:
     """Measure the robot's *visual* mesh geoms for the web pages.
 
     Returns (manifest, mesh_bytes): the manifest lists every visual part with
@@ -97,21 +97,21 @@ def visual_for_spec(spec: RobotSpec, chain: dict) -> tuple[dict, bytes]:
     per unique mesh. The web viewer re-poses arm parts from the same joint
     frames web/js/chain.js computes, so the browser shows the real robot.
     """
-    robot = Robot(spec)
+    robot = Robot()
     model, data = robot.model, robot.data
 
-    # Same reference configuration as chain_for_spec: base at home height,
+    # Same reference configuration as measure_chain: base at home height,
     # every joint angle zero — chain frame j at q=0 equals the measured frame.
     mujoco.mj_resetData(model, data)
-    base_adr = model.jnt_qposadr[model.joint(spec.base_joint).id]
-    data.qpos[base_adr + 2] = spec.home_base_height
+    base_adr = model.jnt_qposadr[model.joint(K1.base_joint).id]
+    data.qpos[base_adr + 2] = K1.home_base_height
     mujoco.mj_forward(model, data)
 
     # Joint frames at reference, keyed by joint name (origin at the anchor,
     # orientation of the joint's body) — identical to the chain export.
     ref_frame: dict[tuple[str, int], tuple[np.ndarray, np.ndarray]] = {}
     arm_of_joint: dict[int, tuple[str, int]] = {}
-    for arm_spec in spec.arms:
+    for arm_spec in K1.arms:
         for idx, name in enumerate(arm_spec.joint_names):
             jid = model.joint(name).id
             body = data.body(model.jnt_bodyid[jid])
@@ -171,24 +171,24 @@ def visual_for_spec(spec: RobotSpec, chain: dict) -> tuple[dict, bytes]:
                           "quat": quat.from_matrix(jmat.T @ gmat).tolist()})
 
     manifest = {
-        "robot": spec.name,
-        "source": f"measured from {spec.model_file} by `uv run export-chain`",
-        "bin": f"{spec.name}_meshes.bin",
+        "robot": K1.name,
+        "source": f"measured from {K1.model_file} by `uv run export-chain`",
+        "bin": f"{K1.name}_meshes.bin",
         "meshes": meshes,
         "parts": parts,
     }
     return manifest, bytes(blob)
 
 
-def visual_self_check(spec: RobotSpec, chain: dict, manifest: dict,
+def visual_self_check(chain: dict, manifest: dict,
                       samples: int = 3) -> float:
     """Worst disagreement [m] between chain-frame-posed arm parts and MuJoCo's
     own geom poses, over random in-limit arm configurations."""
-    robot = Robot(spec)
+    robot = Robot()
     model, data = robot.model, robot.data
     mujoco.mj_resetData(model, data)
-    base_adr = model.jnt_qposadr[model.joint(spec.base_joint).id]
-    data.qpos[base_adr + 2] = spec.home_base_height
+    base_adr = model.jnt_qposadr[model.joint(K1.base_joint).id]
+    data.qpos[base_adr + 2] = K1.home_base_height
     geom_by_mesh_arm = {}
     for g in range(model.ngeom):
         if model.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH:
@@ -239,10 +239,10 @@ def fk_palm(chain: dict, arm: str, q: np.ndarray) -> np.ndarray:
     return pos + quat.rotate(rot, np.array(chain["arms"][arm]["ee"]))
 
 
-def self_check(spec: RobotSpec, chain: dict, samples: int = 5) -> float:
+def self_check(chain: dict, samples: int = 5) -> float:
     """Worst palm-position disagreement [m] between the chain FK and MuJoCo,
     over random in-limit arm poses. Export is only trusted if this is ~0."""
-    robot = Robot(spec)
+    robot = Robot()
     robot.reset()
     rng = np.random.default_rng(0)
     worst = 0.0
@@ -258,37 +258,27 @@ def self_check(spec: RobotSpec, chain: dict, samples: int = 5) -> float:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Export arm kinematics JSON for the web pages.")
-    parser.add_argument("--robot", choices=sorted(SPECS), default=None,
-                        help="export just one robot (default: every downloaded one)")
-    args = parser.parse_args()
-
-    names = [args.robot] if args.robot else sorted(SPECS)
+    parser = argparse.ArgumentParser(description="Export K1 kinematics and meshes for the web pages.")
+    parser.parse_args()
     CHAINS_DIR.mkdir(parents=True, exist_ok=True)
-    for name in names:
-        spec = SPECS[name]
-        if not spec.scene_path().exists():
-            print(f"{name}: model not downloaded, skipping "
-                  f"(get it with `uv run setup-assets --robot {name}`)")
-            continue
-        chain = chain_for_spec(spec)
-        error = self_check(spec, chain)
-        if error > 1e-9:
-            raise SystemExit(f"{name}: chain FK disagrees with MuJoCo by {error:.2e} m")
-        out = CHAINS_DIR / f"{name}.json"
-        out.write_text(json.dumps(chain, indent=1), encoding="utf-8")
-        print(f"{name}: wrote {out.relative_to(REPO_ROOT)} (self-check error {error:.1e} m)")
+    chain = measure_chain()
+    error = self_check(chain)
+    if error > 1e-9:
+        raise SystemExit(f"K1 chain FK disagrees with MuJoCo by {error:.2e} m")
+    output = CHAINS_DIR / f"{K1.name}.json"
+    output.write_text(json.dumps(chain, indent=1), encoding="utf-8")
+    print(f"wrote {output.relative_to(REPO_ROOT)} (self-check error {error:.1e} m)")
 
-        manifest, blob = visual_for_spec(spec, chain)
-        verror = visual_self_check(spec, chain, manifest)
-        if verror > 1e-9:
-            raise SystemExit(f"{name}: visual poses disagree with MuJoCo by {verror:.2e} m")
-        (CHAINS_DIR / manifest["bin"]).write_bytes(blob)
-        vout = CHAINS_DIR / f"{name}_visual.json"
-        vout.write_text(json.dumps(manifest), encoding="utf-8")
-        print(f"{name}: wrote {vout.relative_to(REPO_ROOT)} + {manifest['bin']} "
-              f"({len(manifest['parts'])} parts, {len(blob) / 1e6:.1f} MB, "
-              f"self-check error {verror:.1e} m)")
+    manifest, blob = measure_visuals(chain)
+    error = visual_self_check(chain, manifest)
+    if error > 1e-9:
+        raise SystemExit(f"K1 visual poses disagree with MuJoCo by {error:.2e} m")
+    (CHAINS_DIR / manifest["bin"]).write_bytes(blob)
+    output = CHAINS_DIR / f"{K1.name}_visual.json"
+    output.write_text(json.dumps(manifest), encoding="utf-8")
+    print(f"wrote {output.relative_to(REPO_ROOT)} + {manifest['bin']} "
+          f"({len(manifest['parts'])} parts, {len(blob) / 1e6:.1f} MB, "
+          f"self-check error {error:.1e} m)")
 
 
 if __name__ == "__main__":

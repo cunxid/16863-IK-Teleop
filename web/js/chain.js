@@ -15,11 +15,11 @@
 import * as quat from "./quat.js";
 
 /* Fetch a chain JSON; throws a student-friendly error if it is missing. */
-export async function loadChain(robot) {
-  const resp = await fetch(`chains/${robot}.json`).catch(() => null);
+export async function loadChain() {
+  const resp = await fetch("chains/k1.json").catch(() => null);
   if (!resp || !resp.ok) {
     throw new Error(
-      `chains/${robot}.json not found — generate it with:  ` +
+      "chains/k1.json not found — generate it with:  " +
       `uv run setup-assets && uv run export-chain  (then reload)`);
   }
   return resp.json();

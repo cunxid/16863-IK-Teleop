@@ -8,7 +8,7 @@ Implementations:
 
 * ``DryRunRobot`` — the default. No hardware: it just prints what *would*
   be sent, at a readable rate. `uv run test-in-real` therefore always works.
-* ``BoosterRobot`` — the real Booster driver (K1 and T1), in its own module
+* ``BoosterRobot`` — the real K1 driver, in its own module
   ``booster.py``: the robot stands and balances itself while we command
   only the arms. Nothing else in the codebase knows the difference.
 """
@@ -40,7 +40,7 @@ class RealRobot:
 class DryRunRobot(RealRobot):
     """Prints commands instead of moving motors. The default for test-in-real."""
 
-    def __init__(self, print_period: float = 1.0):
+    def __init__(self, print_period: float = 1.0) -> None:
         self.print_period = print_period
         self._last_print = 0.0
         self._n_sent = 0
@@ -61,7 +61,7 @@ class DryRunRobot(RealRobot):
         print(f"[dry-run] disconnected after {self._n_sent} commands")
 
 
-ROBOT_NAMES = ("dryrun", "k1", "t1")
+ROBOT_NAMES = ("dryrun", "k1")
 
 
 def make_robot(
@@ -73,10 +73,10 @@ def make_robot(
     """Build a robot backend. The hardware-only options are harmless for dryrun."""
     if name == "dryrun":
         return DryRunRobot()
-    if name in ("k1", "t1"):
+    if name == "k1":
         # Imported here, not at the top: booster imports RealRobot from
         # this module, so a top-level import would be circular.
         from teleop.booster import BoosterRobot
 
-        return BoosterRobot(name, joint_limits=joint_limits, stand=stand, iface=iface)
+        return BoosterRobot(joint_limits=joint_limits, stand=stand, iface=iface)
     raise ValueError(f"unknown robot {name!r}; pick one of {ROBOT_NAMES}")

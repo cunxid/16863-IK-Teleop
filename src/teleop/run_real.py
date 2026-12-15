@@ -21,11 +21,12 @@ always safe to try.
 from __future__ import annotations
 
 import argparse
+import signal
 import time
 
 from teleop import ik
 from teleop.real_robot import ROBOT_NAMES, make_robot
-from teleop.robot import SPECS, Robot
+from teleop.robot import Robot
 from teleop.sources import SOURCE_NAMES, make_source
 
 # "mouse" needs the sim viewer (that's what moves the targets) — sim-only.
@@ -40,9 +41,6 @@ def main() -> None:
                         help="where targets come from (default: VR controllers; "
                              "'mouse' is sim-only — use test-in-sim for that; "
                              "'webcam' works with --robot dryrun only, see the gate below)")
-    parser.add_argument("--robot-spec", choices=sorted(SPECS), default=None,
-                        help="kinematic model used as the IK brain (default: match "
-                             "--robot, or k1 for dryrun)")
     parser.add_argument("--rate", type=float, default=50.0, help="command rate [Hz]")
     parser.add_argument("--duration", type=float, default=0.0,
                         help="stop after this many seconds (0 = run until Ctrl+C)")
@@ -57,16 +55,6 @@ def main() -> None:
                         help="hardware mode: network interface to the robot "
                              "(default: let the SDK's DDS layer choose)")
     args = parser.parse_args()
-
-    # The IK brain must be the same robot as the body it drives: a K1 brain
-    # produces K1 joint names, which a T1 driver would not recognize. With no
-    # explicit --robot-spec, simply follow --robot (dryrun accepts anything).
-    if args.robot_spec is None:
-        args.robot_spec = args.robot if args.robot in SPECS else "k1"
-    if args.robot in SPECS and args.robot_spec != args.robot:
-        parser.error(f"--robot-spec {args.robot_spec} is a different robot than "
-                     f"--robot {args.robot}; the IK brain must match the body "
-                     f"(omit --robot-spec to match automatically)")
 
     # Safety gates (AGENTS.md invariants), checked before anything moves:
     # 1. only the pico source has a HARDWARE-grade deadman (a physical grip
@@ -87,11 +75,11 @@ def main() -> None:
                      f"oscillate at full speed instead of tracking); "
                      f"use a rate above {gain / 2.0:.0f} Hz — the default is 50")
     # 3. --stand physically moves a robot, so it only makes sense on one.
-    if args.stand and args.robot not in SPECS:
+    if args.stand and args.robot != "k1":
         parser.error("--stand commands a physical stand-up and requires a "
-                     "hardware robot (--robot k1 or --robot t1)")
+                     "hardware robot (--robot k1)")
 
-    brain = Robot(SPECS[args.robot_spec])
+    brain = Robot()
     brain.reset()
 
     source = make_source(args.source, brain.targets(), scale=args.scale, port=args.port)
@@ -99,11 +87,11 @@ def main() -> None:
                       stand=args.stand, iface=args.iface)
 
     dt = 1.0 / args.rate
-    source.start()
-    real.connect()
-    print(f"streaming at {args.rate:.0f} Hz — Ctrl+C to stop")
-    t0 = time.monotonic()
     try:
+        source.start()
+        real.connect()
+        print(f"streaming at {args.rate:.0f} Hz — Ctrl+C to stop")
+        t0 = time.monotonic()
         while True:
             tick_start = time.monotonic()
             t = tick_start - t0
@@ -121,9 +109,17 @@ def main() -> None:
                 time.sleep(leftover)
     except KeyboardInterrupt:
         print("\nstopping (Ctrl+C)")
+    except RuntimeError as exc:
+        parser.exit(1, f"test-in-real: {exc}\n")
     finally:
-        real.disconnect()
-        source.stop()
+        previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        try:
+            try:
+                real.disconnect()
+            finally:
+                source.stop()
+        finally:
+            signal.signal(signal.SIGINT, previous)
 
 
 if __name__ == "__main__":

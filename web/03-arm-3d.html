@@ -42,12 +42,6 @@ robot's actual kinematic chain, measured from the vendor model — not a
 drawing of it.</p>
 
 <div class="panel controls">
-  <label>robot
-    <select id="robotSel">
-      <option value="k1">Booster K1</option>
-      <option value="t1">Booster T1</option>
-    </select>
-  </label>
   <label>gain <input id="gain" type="range" min="1" max="30" value="12" step="0.5">
     <span class="value" id="gainv"></span></label>
   <label>damping λ <input id="damping" type="range" min="0" max="0.3" value="0.05" step="0.005">
@@ -95,7 +89,7 @@ drawing of it.</p>
 <div class="callout"><span class="title">Where these numbers come from:</span>
 <code>uv run export-chain</code> loads the official MuJoCo model, measures
 every joint's position, axis and limits, and writes
-<code>web/chains/k1.json</code> / <code>t1.json</code> — then verifies its own
+<code>web/chains/k1.json</code> — then verifies its own
 output against MuJoCo to 10⁻¹⁵ m before writing. The page can't drift from the
 robot: there is nothing typed by hand to drift.</div>
 
@@ -106,9 +100,6 @@ import { stepArm, defaultSettings } from "./js/ik3d.js";
 import { RobotView } from "./js/robotview.js";
 
 const $ = (id) => document.getElementById(id);
-const robot = new URLSearchParams(location.search).get("robot") ?? "k1";
-$("robotSel").value = robot;
-$("robotSel").addEventListener("change", () => (location.search = `?robot=${$("robotSel").value}`));
 
 const refreshLabels = () => {
   $("gainv").textContent = (+$("gain").value).toFixed(1) + "/s";
@@ -120,7 +111,7 @@ refreshLabels();
 
 let chain;
 try {
-  chain = await loadChain(robot);
+  chain = await loadChain();
 } catch (err) {
   $("notice").hidden = false;
   $("notice").textContent = err.message;
@@ -128,7 +119,7 @@ try {
 }
 
 const view = new RobotView($("viewport"), chain, { onTargetMoved: () => {} });
-view.loadMeshes(robot);   // real measured meshes when exported; skeleton otherwise
+view.loadMeshes();   // real measured meshes when exported; skeleton otherwise
 
 /* Per-arm state: the orientation each palm has at HOME is the target for the
    DoF-budget demo ("hold the orientation you started with"). */

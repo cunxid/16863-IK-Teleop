@@ -3,10 +3,10 @@
  *
  * It draws the *measured* kinematic chain (web/chains/*.json) as spheres at
  * the joint anchors and cylinders for the links, and — when export-chain has
- * also written the visual export ({robot}_visual.json + {robot}_meshes.bin,
+ * also written the visual export (k1_visual.json + k1_meshes.bin,
  * the real mesh geometry measured out of the MuJoCo model) — the actual robot
  * body, re-posed every frame from the same chain FK the IK uses. Call
- * `view.loadMeshes(robot)`; without the files the skeleton remains.
+ * `view.loadMeshes()`; without the files the skeleton remains.
  *
  * Frames: MuJoCo is z-up, three.js is y-up. Everything robot-related lives in
  * one group (`mjWorld`) rotated −90° about x, so inside it we can use MuJoCo
@@ -150,10 +150,10 @@ export class RobotView {
 
   /* Load the measured mesh export and swap the skeleton for the real robot.
    * Silently keeps the skeleton if the visual files are missing. */
-  async loadMeshes(robot) {
+  async loadMeshes() {
     let manifest, buf;
     try {
-      const m = await fetch(`chains/${robot}_visual.json`);
+      const m = await fetch("chains/k1_visual.json");
       if (!m.ok) return false;
       manifest = await m.json();
       const b = await fetch(`chains/${manifest.bin}`);

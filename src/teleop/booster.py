@@ -1,145 +1,61 @@
-"""The real Booster driver (K1 and T1): joint targets → motors, over the SDK.
+"""IK joint targets → K1 arm commands; the onboard controller keeps balance (§9).
 
-``run_real.py`` hands this file a dict of arm joint angles 50 times a second.
-This file turns each dict into one Booster-SDK ``LowCmd`` message. The design
-in one sentence: **the robot keeps balancing itself; we only borrow the arms.**
-
-That split is a built-in robot feature, ``UpperBodyCustomControl``:
-
-* the onboard controller keeps owning the legs (and anything else we don't
-  command) — the robot stands, balances, catches pushes;
-* our ``LowCmd`` position targets drive just the 8 arm motors.
-
-So unlike full low-level mode (``RobotMode.kCustom``), balance never becomes
-our problem, and letting go (``disconnect``) simply hands the arms back to the
-robot — which stays standing.
-
-One driver serves both robots because Booster's SDK speaks one protocol for
-the whole family; the robots differ only in a name table and a motor count:
-
-* **K1** (``JointIndexK1``): 22 motors — head 0–1, arms 2–9, legs 10–21;
-* **T1** (``JointIndex``): 23 motors — head 0–1, arms 2–9, waist 10,
-  legs 11–22.
-
-The arm motors sit at indices 2–9 on both; only the MuJoCo joint *names*
-differ (the K1 spells its shoulder joints with the vendor's ``aa`` prefix,
-the T1 doesn't — see robot.py). Hence the two ``JOINT_TO_MOTOR`` tables
-below, and a ``model`` argument instead of a class per robot.
-
-Three safety details to notice (they mirror lesson §9's layer table):
-
-* targets are re-clamped to joint limits here, even though the IK already
-  clamped them — a driver never trusts its caller (layer 4);
-* the first ``BLEND_SECONDS`` blend from the *measured* arm pose to the
-  commanded one, so the arms can never jump at takeover;
-* non-arm motors get kp = kd = 0: a zero-gain command is "not a command",
-  which is exactly what leaves them to the onboard balance controller (on
-  the T1 that includes the waist).
-
-The SDK import lives inside ``connect()`` so everything else (tests, dry-run)
-works without the hardware extra; install it with ``uv sync --extra real``.
+Connect only in walking mode. Blend from measured angles, clamp joint limits,
+and stop on stale feedback or missing initial arm response. Older firmware
+may use the vendor's weight blend (cap 0.5) when the takeover RPC returns 400.
+Disconnect returns arm control without switching a standing robot to damping.
 """
 
 from __future__ import annotations
 
 import time
+from typing import Any, Callable
 
+from teleop.booster_commands import (
+    JOINT_TO_MOTOR, MOTOR_COUNT, WEIGHT_MAX,
+    arm_setpoints, handback_weights, pack_arm_command,
+)
+from teleop.booster_feedback import ArmFeedback
 from teleop.real_robot import RealRobot
 
-# Our MuJoCo joint names (vendor-verbatim, from RobotSpec) → the SDK's motor
-# numbering. K1 = JointIndexK1, T1 = JointIndex; arms are 2–9 on both.
-K1_JOINT_TO_MOTOR: dict[str, int] = {
-    "aaleft_shoulder_pitch_joint": 2,
-    "left_shoulder_roll_joint": 3,
-    "left_elbow_pitch_joint": 4,
-    "left_elbow_yaw_joint": 5,
-    "aaright_shoulder_pitch_joint": 6,
-    "right_shoulder_roll_joint": 7,
-    "right_elbow_pitch_joint": 8,
-    "right_elbow_yaw_joint": 9,
-}
-T1_JOINT_TO_MOTOR: dict[str, int] = {
-    "left_shoulder_pitch_joint": 2,  # the T1 has no 'aa' prefix here
-    "left_shoulder_roll_joint": 3,
-    "left_elbow_pitch_joint": 4,
-    "left_elbow_yaw_joint": 5,
-    "right_shoulder_pitch_joint": 6,
-    "right_shoulder_roll_joint": 7,
-    "right_elbow_pitch_joint": 8,
-    "right_elbow_yaw_joint": 9,
-}
-
-# Every LowCmd carries ALL of the robot's motors (the SDK's kJointCntK1 /
-# kJointCnt), commanded or not — the uncommanded ones get zero gains.
-JOINT_TO_MOTOR: dict[str, dict[str, int]] = {"k1": K1_JOINT_TO_MOTOR, "t1": T1_JOINT_TO_MOTOR}
-MOTOR_COUNT: dict[str, int] = {"k1": 22, "t1": 23}
-
-# Arm position-control gains. Booster's own arm examples use kp=60 with
-# kd 1.5–3; we take the soft end. 0x0A is the SDK's position-control mode.
-ARM_KP = 60.0
-ARM_KD = 1.5
-POSITION_MODE = 0x0A
-
 BLEND_SECONDS = 2.0  # soft-start: measured pose → commanded pose
+HANDBACK_SECONDS = 1.0  # weight fallback: fade our authority out on disconnect
+
+# RPC timeouts (code 100) are transient — the first call after Init races DDS
+# discovery. Booster's own arm controller retries exactly this code, 5 × 1 s.
+RPC_RETRIES = 5
+RPC_RETRY_DELAY = 1.0
 PREPARE_SECONDS = 8.0  # generous wait for the stand-up to finish
 WALK_SETTLE_SECONDS = 2.0  # let the balance controller settle before takeover
-LOW_STATE_TIMEOUT = 5.0  # how long to wait for the robot's first state message
-
-
-def arm_setpoints(
-    targets: dict[str, float],
-    start: dict[str, float],
-    blend: float,
-    joint_to_motor: dict[str, int],
-    limits: dict[str, tuple[float, float]] | None = None,
-) -> dict[int, float]:
-    """One tick of pure math: clamp to limits, blend from the measured start.
-
-    Returns ``{motor index: commanded angle [rad]}`` for the arm motors only.
-    ``blend`` runs 0 → 1 over the first seconds: 0 holds the pose the arms
-    were measured in at takeover, 1 follows ``targets`` exactly. A joint
-    absent from ``targets`` is simply not commanded (the robot keeps it).
-    """
-    out: dict[int, float] = {}
-    for name, motor in joint_to_motor.items():
-        if name not in targets:
-            continue
-        q = targets[name]
-        if limits and name in limits:
-            lo, hi = limits[name]
-            q = min(max(q, lo), hi)
-        out[motor] = (1.0 - blend) * start.get(name, q) + blend * q
-    return out
+MODE_CHECK_SECONDS = 5.0  # how long to wait for the robot to report kWalking
 
 
 class BoosterRobot(RealRobot):
-    """Stream arm position targets to a standing, self-balancing Booster robot.
+    """Borrow the eight K1 arm motors while its controller balances the legs.
 
-    ``model`` is ``"k1"`` or ``"t1"`` — it selects the joint table and motor
-    count above; everything else is identical. ``stand=True`` adds a stand-up
-    sequence before takeover: prepare pose (``RobotMode.kPrepare``), then the
-    balance controller (``RobotMode.kWalking``). With ``stand=False`` the
-    robot must already be standing (e.g. brought up with Booster's remote).
+    ``stand=True`` requests prepare then walking mode before arm takeover.
+    Otherwise the robot must already be standing in walking mode.
     """
 
     def __init__(
         self,
-        model: str,
         joint_limits: dict[str, tuple[float, float]] | None = None,
         stand: bool = False,
         iface: str = "",
-    ):
-        self.joint_to_motor = JOINT_TO_MOTOR[model]
-        self.motor_count = MOTOR_COUNT[model]
-        self.tag = f"[{model}]"
+    ) -> None:
         self.joint_limits = dict(joint_limits or {})
         self.stand = stand
         self.iface = iface  # network interface to the robot; "" lets DDS pick
         self._sdk = None  # the lazily imported booster_robotics_sdk_python
         self._client = None
         self._publisher = None
+        self._feedback: ArmFeedback | None = None
         self._q_start: dict[str, float] = {}  # measured arm pose at takeover
         self._t_first: float | None = None  # when the first command went out
+        self._weight_mode = False  # old firmware: blend via weights, no RPC
+        self._takeover_requested = False
+        self._last_weight = 0.0
+        self._last_setpoints: dict[int, float] = {}  # held during hand-back
 
     def connect(self) -> None:
         try:
@@ -155,84 +71,119 @@ class BoosterRobot(RealRobot):
         self._client.Init()
         if self.stand:
             self._stand_up()
-        self._read_start_pose()
-        print(f"{self.tag} taking over the arms (legs keep balancing on their own)")
-        self._client.UpperBodyCustomControl(True)
+        self._require_walking()
+        self._feedback = ArmFeedback(sdk, MOTOR_COUNT, list(JOINT_TO_MOTOR.values()))
+        measured = self._feedback.start()
+        self._q_start = {name: measured[motor] for name, motor in JOINT_TO_MOTOR.items()}
+        print(f"[k1] taking over the arms (legs keep balancing on their own)")
+        self._takeover_requested = True
+        try:
+            self._rpc(lambda: self._client.UpperBodyCustomControl(True),
+                      "arm takeover")
+        except RuntimeError as exc:
+            if "code = 400" not in str(exc):
+                raise
+            self._weight_mode = True
+            print(f"[k1] firmware rejected UpperBodyCustomControl ({exc})")
+            print(f"[k1] falling back to weight blending "
+                  f"(cap {WEIGHT_MAX:g}); arm response is not yet verified")
         self._publisher = sdk.B1LowCmdPublisher()
         self._publisher.InitChannel()
+
+    def _rpc(self, call: Callable[[], Any], description: str) -> Any:
+        """Call an SDK RPC, retrying timeouts the way Booster's own code does.
+
+        ``code = 100`` means the robot never answered within 1 s — usually the
+        first RPC after ``Init`` racing DDS discovery, so a retry succeeds.
+        Any other code is an *answer* from the firmware; it is not retried,
+        the caller decides what it means (e.g. 400 = unknown API ⇒ fallback).
+        """
+        for attempt in range(RPC_RETRIES):
+            try:
+                return call()
+            except RuntimeError as exc:
+                if "code = 100" not in str(exc) or attempt == RPC_RETRIES - 1:
+                    raise
+                print(f"[k1] {description}: RPC timed out, retrying "
+                      f"({attempt + 1}/{RPC_RETRIES})...")
+                time.sleep(RPC_RETRY_DELAY)
+
+    def _require_walking(self) -> None:
+        """Refuse to take the arms unless the balance controller is active.
+
+        ``GetMode`` is old enough that every firmware understands it. Without
+        this check, a robot left in damping mode would accept arm commands
+        while nothing balances it.
+        """
+        walking = int(self._sdk.RobotMode.kWalking)
+        deadline = time.monotonic() + MODE_CHECK_SECONDS
+        mode = int(self._rpc(self._client.GetMode, "mode check").mode)
+        while mode != walking and time.monotonic() < deadline:
+            time.sleep(0.2)
+            mode = int(self._rpc(self._client.GetMode, "mode check").mode)
+        if mode != walking:
+            raise RuntimeError(
+                f"robot reports mode {mode}, not walking ({walking}) — it is "
+                f"not standing and balancing. Stand it up first: pass --stand, "
+                f"or use Booster's remote."
+            )
 
     def _stand_up(self) -> None:
         """Prepare pose, then the balance controller — then the robot stands."""
         mode = self._sdk.RobotMode
-        print(f"{self.tag} standing up: prepare pose ({PREPARE_SECONDS:.0f} s)...")
-        self._client.ChangeMode(mode.kPrepare)
+        print(f"[k1] standing up: prepare pose ({PREPARE_SECONDS:.0f} s)...")
+        self._rpc(lambda: self._client.ChangeMode(mode.kPrepare), "prepare pose")
         time.sleep(PREPARE_SECONDS)
-        print(f"{self.tag} standing up: switching to the balance controller...")
-        self._client.ChangeMode(mode.kWalking)
+        print(f"[k1] standing up: switching to the balance controller...")
+        self._rpc(lambda: self._client.ChangeMode(mode.kWalking), "balance controller")
         time.sleep(WALK_SETTLE_SECONDS)
-        print(f"{self.tag} standing and balancing")
-
-    def _read_start_pose(self) -> None:
-        """Grab one state message: the measured arm angles seed the soft-start."""
-        measured: list[float] = []
-
-        def on_state(msg) -> None:
-            if not measured:  # only the first message matters
-                measured.extend(m.q for m in msg.motor_state_parallel)
-
-        subscriber = self._sdk.B1LowStateSubscriber(on_state)
-        subscriber.InitChannel()
-        deadline = time.monotonic() + LOW_STATE_TIMEOUT
-        while not measured and time.monotonic() < deadline:
-            time.sleep(0.02)
-        subscriber.CloseChannel()
-        if not measured:
-            raise RuntimeError(
-                f"no robot state after {LOW_STATE_TIMEOUT:.0f} s — is the robot "
-                f"powered on and on this network (try --iface)?"
-            )
-        self._q_start = {n: measured[m] for n, m in self.joint_to_motor.items()}
+        print(f"[k1] standing and balancing")
 
     def send_joint_targets(self, targets: dict[str, float]) -> None:
         now = time.monotonic()
         if self._t_first is None:
             self._t_first = now
         blend = min(1.0, (now - self._t_first) / BLEND_SECONDS)
-        setpoints = arm_setpoints(targets, self._q_start, blend,
-                                  self.joint_to_motor, self.joint_limits)
+        setpoints = arm_setpoints(targets, self._q_start, blend, self.joint_limits)
+        if blend < 1.0:
+            self._feedback.read()
+        else:
+            self._feedback.check_response(setpoints)
+        # In weight mode the same soft-start ramp also phases in our
+        # authority: weight 0 (all onboard) → the vendor cap.
+        self._write_arm_command(setpoints, weight=WEIGHT_MAX * blend)
 
-        command = self._sdk.LowCmd()
-        # PARALLEL matches the motor_state_parallel we read; for the arm
-        # motors the two encodings are identical anyway (they differ in legs).
-        command.cmd_type = self._sdk.LowCmdType.PARALLEL
-        motors = []
-        for index in range(self.motor_count):
-            motor = self._sdk.MotorCmd()
-            motor.mode = POSITION_MODE
-            motor.dq = 0.0
-            motor.tau = 0.0
-            if index in setpoints:
-                motor.q = setpoints[index]
-                motor.kp = ARM_KP
-                motor.kd = ARM_KD
-            else:
-                motor.q = 0.0  # zero gains ⇒ the onboard controller keeps it
-                motor.kp = 0.0
-                motor.kd = 0.0
-            motors.append(motor)
-        command.motor_cmd = motors
-        self._publisher.Write(command)
+    def _write_arm_command(self, setpoints: dict[int, float], weight: float) -> None:
+        """Pack one LowCmd: arm motors commanded, everything else left alone."""
+        command = pack_arm_command(self._sdk, setpoints, weight, self._weight_mode)
+        if not self._publisher.Write(command):
+            raise RuntimeError("DDS arm-command write failed; check the robot connection")
+        self._last_setpoints = setpoints
+        self._last_weight = weight
 
     def disconnect(self) -> None:
-        if self._publisher is not None:
-            self._publisher.CloseChannel()
-            self._publisher = None
-        if self._client is not None:
-            try:
-                # Hand the arms back to the onboard controller. The robot
-                # keeps standing — safer than damping, which would drop it.
-                self._client.UpperBodyCustomControl(False)
-                print(f"{self.tag} arms handed back; robot keeps standing")
-            except Exception as exc:
-                print(f"{self.tag} could not hand back cleanly: {exc}")
+        try:
+            if self._weight_mode and self._publisher is not None and self._last_setpoints:
+                try:
+                    for weight in handback_weights(int(HANDBACK_SECONDS / 0.02),
+                                                   self._last_weight):
+                        self._write_arm_command(self._last_setpoints, weight)
+                        time.sleep(0.02)
+                finally:
+                    self._write_arm_command(self._last_setpoints, weight=0.0)
+                print(f"[k1] zero arm weights sent; onboard controller retains balance")
+            elif self._takeover_requested and not self._weight_mode:
+                self._rpc(lambda: self._client.UpperBodyCustomControl(False), "arm hand-back")
+                print(f"[k1] arms handed back; robot keeps standing")
+        except Exception as exc:
+            print(f"[k1] could not hand back cleanly: {exc}")
+        finally:
+            self._takeover_requested = False
             self._client = None
+            publisher, self._publisher = self._publisher, None
+            try:
+                if publisher is not None:
+                    publisher.CloseChannel()
+            finally:
+                if self._feedback is not None:
+                    self._feedback.close()

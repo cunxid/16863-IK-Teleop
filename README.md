@@ -1,9 +1,8 @@
 # ik-teleop — VR teleoperation of a humanoid's upper body (a teaching project)
 
-Move a PICO VR controller; a **Booster humanoid**'s hand follows — via
-differential inverse kinematics (IK), with MuJoCo as the backend. Two robots
-are supported out of the box: the **K1** (0.95 m, the default) and the
-**T1** (1.2 m) — pick one with `--robot-spec k1|t1`.
+Move a PICO VR controller; a **Booster K1** hand follows through differential
+inverse kinematics (IK). MuJoCo provides the model for both simulation and
+real hardware. This project supports the K1 only.
 
 This is a **teaching project**: the code is written for students with no
 robotics background, and every file maps to a section of the lesson,
@@ -25,7 +24,7 @@ Requires [uv](https://docs.astral.sh/uv/)
 
 ```bash
 uv sync             # 1. install everything (creates the virtualenv automatically)
-uv run setup-assets # 2. download the robot models (Booster K1 + T1, official booster_assets)
+uv run setup-assets # 2. download the K1 model (official booster_assets)
 uv run test-in-sim  # 3. a MuJoCo window opens: both hands draw a figure-8 ✨
 ```
 
@@ -33,7 +32,6 @@ uv run test-in-sim  # 3. a MuJoCo window opens: both hands draw a figure-8 ✨
 
 ```bash
 uv run test-in-sim                   # scripted trajectory: hands draw an 8; proves the whole pipeline
-uv run test-in-sim --robot-spec t1   # the same demo on the Booster T1 (default: k1)
 uv run test-in-sim --source mouse    # mouse: double-click a red/green target cube, Ctrl+drag to move it
 uv run test-in-sim --source pico     # VR: the terminal prints a URL ↓
 uv run test-in-sim --source webcam   # no headset: webcam hand-tracking, pinch to grab ↓↓
@@ -61,7 +59,7 @@ wobbliest axis; see lesson §11.
 
 ```bash
 uv run serve-web      # → http://localhost:8000/web/   (lesson at /lesson/)
-uv run export-chain   # once: measure the robots' arms into web/chains/*.json
+uv run export-chain   # once: measure the K1 arms into web/chains/*.json
 ```
 
 Four pages, in lesson order, no install needed: **1** forward kinematics
@@ -79,10 +77,9 @@ uv run test-in-real                      # default dry-run: prints the joint com
 uv run test-in-real --source trajectory  # rehearse the real-robot pipeline without a headset
 uv sync --extra real                     # install Booster's SDK (hardware-only extra, Linux)
 uv run test-in-real --robot k1 --stand   # the real K1: stand up, balance, then VR-drive the arms
-uv run test-in-real --robot t1 --stand   # the same on a real T1 (the IK brain follows --robot)
 ```
 
-With `--robot k1` or `--robot t1` the robot keeps balancing itself — the
+With `--robot k1` the robot keeps balancing itself — the
 driver enables `UpperBodyCustomControl` and commands only the 8 arm motors;
 `--stand` first runs the stand-up sequence (prepare pose → balance
 controller). See lesson §9.
@@ -107,7 +104,9 @@ deadman button — the webcam's vision-based pinch doesn't qualify), and
 | `src/teleop/run_sim.py` | `test-in-sim` entry point | §6 |
 | `src/teleop/run_real.py` | `test-in-real` entry point | §9 |
 | `src/teleop/real_robot.py` | hardware interface (DryRun default) | §9 |
-| `src/teleop/booster.py` | real Booster driver (K1 + T1): robot balances, we drive the arms | §9 |
+| `src/teleop/booster.py` | real K1 driver: robot balances, we drive the arms | §9 |
+| `src/teleop/booster_commands.py` | K1 motor layout, clamps, soft-start and arm-only messages | §9 |
+| `src/teleop/booster_feedback.py` | reject stale feedback and detect missing initial arm response | §9 |
 
 ## Development
 
@@ -115,7 +114,7 @@ deadman button — the webcam's vision-based pinch doesn't qualify), and
 uv run pytest        # unit tests (pure math + IK convergence; all windowless)
 uv run check-lesson  # verify every source file has a lesson walkthrough (this repo's hard rule)
 uv run render-videos # write demo MP4s into video/ (offscreen — works without a display)
-uv run export-chain  # regenerate web/chains/*.json after touching robot specs
+uv run export-chain  # regenerate web/chains/*.json after changing the K1 specification
 uv run serve-web     # serve the playgrounds + lesson on http://localhost:8000
 ```
 
@@ -124,14 +123,10 @@ Contributor rules live in [AGENTS.md](AGENTS.md) — the most important one:
 
 ## FAQ
 
-- **Which robot?** The **Booster K1** (0.95 m, 22 DoF, the default) or the
-  **Booster T1** (1.2 m, 23 DoF — the K1 layout plus a waist joint), both
-  using Booster Robotics' official MuJoCo models from
-  `BoosterRobotics/booster_assets` (BSD-3) — the sim drives the same robot
-  you deploy on. Both have 4-DoF arms (no wrists), so the IK tracks hand
-  *position* only (lesson §5 explains the DoF budget). Everything
-  robot-specific lives in one `RobotSpec` per robot in `robot.py`; a
-  different robot is one new spec.
+- **Which robot?** The **Booster K1** (22 joints), using its official
+  MuJoCo model from `BoosterRobotics/booster_assets` (BSD-3-Clause). Its
+  4-DoF arms track hand position only. One `K1` specification in `robot.py`
+  holds the paths, joint names and home pose; `Robot()` loads it directly.
 - **Browser says "not secure"?** WebXR requires HTTPS; on a LAN we use a
   self-signed certificate — tap "Advanced → Proceed". The certificate is
   generated into `.certs/` on first run.

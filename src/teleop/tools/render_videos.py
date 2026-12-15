@@ -1,16 +1,15 @@
 """Render demo videos offscreen (``uv run render-videos``) — no display needed.
 
-Three clips land in ``video/``, named after the robot (``--robot-spec``,
-default k1 — e.g. ``k1_01_figure8.mp4``):
+Three K1 clips land in ``video/``:
 
-* ``<robot>_01_figure8.mp4`` — the default demo: lift-in, then both hands
+* ``k1_01_figure8.mp4`` — the default demo: lift-in, then both hands
   trace a figure-8 (exactly what ``test-in-sim`` shows in the viewer).
-* ``<robot>_02_pico_clutch.mp4`` — a scripted "fake headset" drives the real
+* ``k1_02_pico_clutch.mp4`` — a scripted "fake headset" drives the real
   Pico pipeline (``PicoSource.ingest`` → frame conversion → clutch → IK). The
   small sphere is the controller: bright while the grip is held, dim when
   released. Watch the release phase: the sphere flies away, the robot does not
   move — and after the re-grab, motion resumes with no jump. That is the clutch.
-* ``<robot>_03_workspace_edge.mp4`` — the targets sweep far beyond the arms'
+* ``k1_03_workspace_edge.mp4`` — the targets sweep far beyond the arms'
   reach and come back: damped least squares strains gracefully instead of
   exploding (lesson §5's damping at work).
 
@@ -39,8 +38,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Render the demo videos offscreen.")
     parser.add_argument("--gl", choices=("egl", "osmesa", "glfw"), default="egl",
                         help="offscreen GL backend (a preset MUJOCO_GL env var wins)")
-    parser.add_argument("--robot-spec", default="k1",
-                        help="which robot to render (a RobotSpec name from robot.py)")
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=720)
     parser.add_argument("--fps", type=int, default=30)
@@ -49,12 +46,6 @@ def main() -> None:
     # Must happen before the first `import mujoco` anywhere in the process —
     # which is also why robot.py (it imports mujoco) is imported only below.
     os.environ.setdefault("MUJOCO_GL", args.gl)
-
-    from teleop.robot import SPECS
-
-    if args.robot_spec not in SPECS:
-        parser.error(f"--robot-spec {args.robot_spec!r}: unknown robot; "
-                     f"pick one of {', '.join(sorted(SPECS))}")
 
     VIDEO_DIR.mkdir(exist_ok=True)
     render_figure8(args)
@@ -67,10 +58,10 @@ def main() -> None:
 
 
 def render_figure8(args: argparse.Namespace) -> None:
-    from teleop.robot import SPECS, Robot
+    from teleop.robot import Robot
     from teleop.sources.trajectory import TrajectorySource
 
-    robot = Robot(SPECS[args.robot_spec])
+    robot = Robot()
     robot.reset()
     source = TrajectorySource(robot.targets())
 
@@ -82,10 +73,10 @@ def render_figure8(args: argparse.Namespace) -> None:
 
 def render_pico_clutch(args: argparse.Namespace) -> None:
     from teleop.mapping import XR_TO_MJ_MAT
-    from teleop.robot import SPECS, Robot
+    from teleop.robot import Robot
     from teleop.sources.pico import PicoSource
 
-    robot = Robot(SPECS[args.robot_spec])
+    robot = Robot()
     robot.reset()
     # The server is never started: we feed messages straight into ingest(),
     # which is everything after the network — conversion, clutch, watchdog.
@@ -153,10 +144,10 @@ def hand_message(pos_xr: list[float], yaw_about_up: float, grip: bool) -> dict:
 
 
 def render_workspace_edge(args: argparse.Namespace) -> None:
-    from teleop.robot import SPECS, Robot
+    from teleop.robot import Robot
     from teleop.sources.trajectory import TrajectorySource
 
-    robot = Robot(SPECS[args.robot_spec])
+    robot = Robot()
     robot.reset()
     lift = TrajectorySource(robot.targets(), amplitude=0.0)  # lift-in only, no 8
     lifted = lift.get_targets(lift.ramp_time)  # where the hands settle
@@ -187,8 +178,7 @@ def record(args: argparse.Namespace, filename: str, robot, drive, duration: floa
 
     from teleop import ik
 
-    # Framing scales with the robot's trunk height (K1: 0.552 m → distance
-    # 1.8 m; the taller T1 gets a wider shot automatically).
+    # Frame the K1 around its trunk (0.552 m above the floor).
     camera = mujoco.MjvCamera()
     camera.azimuth, camera.elevation = 140.0, -20.0
     camera.distance = 3.3 * robot.spec.home_base_height

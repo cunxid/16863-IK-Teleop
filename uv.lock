@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.12'",
@@ -8,17 +8,17 @@ resolution-markers = [
 
 [[package]]
 name = "booster-robotics-sdk-python"
-version = "1.6.3"
+version = "1.6.5"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/95/01/6a6fb22ba4f20b65fbe29f87f69b3589e4e269a86cb9d84d77601bcde9f1/booster_robotics_sdk_python-1.6.3-cp311-cp311-manylinux_2_34_aarch64.whl", hash = "sha256:cb3651a5eec82cd272c5a50c57ed83c762cdc57bb14d3bf705c6a0137f237bc3", size = 7070709, upload-time = "2026-09-16T09:18:35.77Z" },
-    { url = "https://files.pythonhosted.org/packages/99/d6/e3ee424f4c9cbcba96fcfc4e1ff8db527322255bcdbf5b97fca222fb4eea/booster_robotics_sdk_python-1.6.3-cp311-cp311-manylinux_2_34_x86_64.whl", hash = "sha256:b82e4ce7c6dbffc08d5646342983ec161f85d47620bf381c33efc05a995976a5", size = 7752434, upload-time = "2026-09-16T09:18:37.9Z" },
-    { url = "https://files.pythonhosted.org/packages/f2/6b/06e9a4be91097d91cea6f78eb5397765f2e33a2055d9237634074307aa53/booster_robotics_sdk_python-1.6.3-cp312-cp312-manylinux_2_34_aarch64.whl", hash = "sha256:d540482c23ddc5bb215076be3170955d78ed06494c6d116a4984bf58ed06b3e7", size = 7085427, upload-time = "2026-09-16T09:18:39.819Z" },
-    { url = "https://files.pythonhosted.org/packages/b7/66/f3a92eca4057b673def81ec2749fadb015c57536114909fb2db5ce1f50e5/booster_robotics_sdk_python-1.6.3-cp312-cp312-manylinux_2_34_x86_64.whl", hash = "sha256:144d50f13ddbe31de56f508df615d070352eebb2ca439be8f6f3723d98067ebe", size = 7765680, upload-time = "2026-09-16T09:18:42.014Z" },
-    { url = "https://files.pythonhosted.org/packages/ba/e0/9aef72e26cf52dbe84f352b15b07bb4bbd4a5eec1368315bb1e897ce2450/booster_robotics_sdk_python-1.6.3-cp313-cp313-manylinux_2_34_aarch64.whl", hash = "sha256:7ac268e04ca8cc9ef4a02f0e493af333518e0b0c1724e8eb088a5718dbe90d5b", size = 7085189, upload-time = "2026-09-16T09:18:43.868Z" },
-    { url = "https://files.pythonhosted.org/packages/c6/35/0f229bfd8841bc790bd11abcd1c57152a2992305d1e79c5245518dfe6d19/booster_robotics_sdk_python-1.6.3-cp313-cp313-manylinux_2_34_x86_64.whl", hash = "sha256:013c4550c1db4d0b167f31fa046bc29c947ba21034fdb493cdde34ef918e7fc0", size = 7766696, upload-time = "2026-09-16T09:18:45.729Z" },
-    { url = "https://files.pythonhosted.org/packages/f7/14/2f4b4c0d704e795ed09d448370ec87caea1a909506f80ca17d2297608058/booster_robotics_sdk_python-1.6.3-cp314-cp314-manylinux_2_34_aarch64.whl", hash = "sha256:5946d6801bd0022bb288300e05d055d7753c3523f86f65f18b1addffec948184", size = 7087676, upload-time = "2026-09-16T09:18:47.542Z" },
-    { url = "https://files.pythonhosted.org/packages/38/bc/bf8cbbbea1603257b586a04251288bad554d6b8fc1c9a001f5ecf4951eb1/booster_robotics_sdk_python-1.6.3-cp314-cp314-manylinux_2_34_x86_64.whl", hash = "sha256:002995e830c0ff3538ee1c3e80db4d45ec19a69a840df01bb0a829d95a5c78b3", size = 7767487, upload-time = "2026-09-16T09:18:49.578Z" },
+    { url = "https://files.pythonhosted.org/packages/a7/4a/1d90277de284e7b08a71bde7424ac1bac9c3fd700cebba045e70a602a2db/booster_robotics_sdk_python-1.6.5-cp311-cp311-manylinux_2_34_aarch64.whl", hash = "sha256:b682c149a45f929582254a7eedcbaefdf64eb5e047f37a699cd48c73c413f96d", size = 7084109, upload-time = "2026-11-25T03:25:39.41Z" },
+    { url = "https://files.pythonhosted.org/packages/9c/f9/1d0552246b3ebe4c1ba5179fd608fb4ca9b4fa079fd72ac1b17d64e8b760/booster_robotics_sdk_python-1.6.5-cp311-cp311-manylinux_2_34_x86_64.whl", hash = "sha256:9c59a6afb39400e573f7e13fe9232d6c917ce4151376da7d584340d773f4881b", size = 7760954, upload-time = "2026-11-25T03:25:41.158Z" },
+    { url = "https://files.pythonhosted.org/packages/a5/a2/ea41a64a962d0940a01082692202382e5470e0c17bbc62f8bff57d43a7c0/booster_robotics_sdk_python-1.6.5-cp312-cp312-manylinux_2_34_aarch64.whl", hash = "sha256:a949514f5f000f9a6a525b6541beb890828aa6d161333105a7941aeb4e45b24c", size = 7096805, upload-time = "2026-11-25T03:25:43.352Z" },
+    { url = "https://files.pythonhosted.org/packages/e7/6c/177ad15ba2b454c50129912aa711437f70edf23a53ffe16b46fbacccc076/booster_robotics_sdk_python-1.6.5-cp312-cp312-manylinux_2_34_x86_64.whl", hash = "sha256:1345e976b647da8d9d2561dcbbf98478d94339bff0c6cdd10b37deebb38eb348", size = 7786165, upload-time = "2026-11-25T03:25:45.748Z" },
+    { url = "https://files.pythonhosted.org/packages/38/d2/56c14e157f15c134c37033ca4dc5d01a0831b245e6d123eb9a36501a45b1/booster_robotics_sdk_python-1.6.5-cp313-cp313-manylinux_2_34_aarch64.whl", hash = "sha256:cc41daa9bac47d6c1e16f43beea437bfea614b34d2247653d672451327c3f250", size = 7096953, upload-time = "2026-11-25T03:25:47.741Z" },
+    { url = "https://files.pythonhosted.org/packages/35/ab/7820b2830d786091b2eb7583ab88918df31f3ca7c77235a90e556d03e5f9/booster_robotics_sdk_python-1.6.5-cp313-cp313-manylinux_2_34_x86_64.whl", hash = "sha256:b86ccaacc8276c19539bca7151b68d1efe673da21e4e68ba620abae7604c7e82", size = 7786893, upload-time = "2026-11-25T03:25:49.588Z" },
+    { url = "https://files.pythonhosted.org/packages/c8/42/a1cd4a977e064850fa66e7d5301e3c169774f4244f3de5a7131a985bea6d/booster_robotics_sdk_python-1.6.5-cp314-cp314-manylinux_2_34_aarch64.whl", hash = "sha256:45e7908bb568e6f73d5b397e843f6ea3586b954a983dd24cb985e3679248f94a", size = 7098795, upload-time = "2026-11-25T03:25:51.627Z" },
+    { url = "https://files.pythonhosted.org/packages/e4/ae/5301bff3c46cf224d471a8251d13614703bb0d2404558122757481718a79/booster_robotics_sdk_python-1.6.5-cp314-cp314-manylinux_2_34_x86_64.whl", hash = "sha256:01b4d188e42c415bdd94622876b49899b744d4af6cbc88cbc8d16be2664282ee", size = 7787763, upload-time = "2026-11-25T03:25:53.625Z" },
 ]
 
 [[package]]
@@ -239,7 +239,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "booster-robotics-sdk-python", marker = "sys_platform == 'linux' and extra == 'real'", specifier = ">=1.6.3" },
+    { name = "booster-robotics-sdk-python", marker = "sys_platform == 'linux' and extra == 'real'", specifier = ">=1.6.5" },
     { name = "cryptography", specifier = ">=44" },
     { name = "mujoco", specifier = ">=4.0" },
     { name = "numpy", specifier = ">=2.0" },

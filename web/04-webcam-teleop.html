@@ -45,12 +45,6 @@ reposition, pinch again. Just like the VR grip button, minus the VR.</p>
 
 <div class="panel controls">
   <button id="startBtn" class="primary">▶ start camera</button>
-  <label>robot
-    <select id="robotSel">
-      <option value="k1">Booster K1</option>
-      <option value="t1">Booster T1</option>
-    </select>
-  </label>
   <label>motion scale <input id="scale" type="range" min="0.3" max="3" value="1" step="0.1">
     <span class="value" id="scalev"></span></label>
   <label><input id="filterOn" type="checkbox" checked> One-Euro filter</label>
@@ -142,9 +136,6 @@ if (location.protocol === "https:") {
   $("bridgeSection").hidden = false;
 }
 
-const robot = new URLSearchParams(location.search).get("robot") ?? "k1";
-$("robotSel").value = robot;
-$("robotSel").addEventListener("change", () => (location.search = `?robot=${$("robotSel").value}`));
 $("scale").addEventListener("input", () => {
   $("scalev").textContent = (+$("scale").value).toFixed(1) + "×";
   for (const c of Object.values(clutches)) c.scale = +$("scale").value;
@@ -153,9 +144,9 @@ $("scale").addEventListener("input", () => {
 /* ---------------- the in-page robot (optional: page works without it) ----- */
 let view = null;
 try {
-  const chain = await loadChain(robot);
+  const chain = await loadChain();
   view = new RobotView($("viewport"), chain, { onTargetMoved: null });
-  view.loadMeshes(robot);   // real measured meshes when exported; skeleton otherwise
+  view.loadMeshes();   // real measured meshes when exported; skeleton otherwise
   view.chain = chain;
 } catch (err) {
   $("chainNotice").hidden = false;

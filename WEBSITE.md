@@ -17,6 +17,20 @@ Maintenance protocol:
    (`uv run check-lesson` enforces it). The two file tables in §0 and §11
    below carry most of those paths — keep them complete.
 
+Project scope: Booster K1 only. One `K1` specification defines the model,
+home pose and arm names; `Robot()` always loads it. Simulation, asset setup,
+chain export and video rendering have no robot selector. Real mode chooses
+only between the default `dryrun` printer and `--robot k1`; both use the same
+K1 kinematics, so a separate model-matching option is unnecessary. Keep all
+deadman, watchdog, joint-limit, velocity, balance-mode and handback checks.
+The driver has one 22-motor layout and commands only arm indices 2–9.
+Keep its three stages readable: `booster_commands.py` maps joints, clamps
+and blends targets, and packs arm-only SDK messages; `booster_feedback.py`
+checks measurements; `booster.py` manages connection, takeover and handback.
+Browser demos load the K1 chain and meshes directly, with no robot dropdown.
+The appendix maps only `assets/scene_teleop_k1.xml`; model downloads and
+generated web assets stay outside Git.
+
 ---
 
 ## Part A — The style, learned from underactuated.csail.mit.edu/intro.html (studied 2026-12-12)
@@ -297,7 +311,30 @@ One half-line after: still = smooth, fast = light. **Demo 04 embed**
 One paragraph (sim is the kinematic brain, 50 Hz copy, robot balances
 itself). **Safety layer table** (Layer / Mechanism, 5 rows; the ±27°/tick
 measured limit cycle lives inside the Gates row, not a separate box). One
-closing paragraph: 2 s soft-start blend; watchdog thought experiment.
+closing paragraph: 2 s linear soft-start blend from the measured arm pose to
+the IK's initial pose; this startup motion can occur before the first grip,
+so the launcher must describe it explicitly. The two takeover mechanisms
+(the `UpperBodyCustomControl` RPC, or a legacy per-motor `weight`, 0 = onboard
+controller owns the motor, vendor cap 0.5). Only RPC code 400 selects the
+legacy fallback; other rejections abort and timeouts alone are retried.
+Neither a rejected RPC nor a successful DDS write proves motor authority.
+`src/teleop/booster_feedback.py` keeps measured arm feedback alive: reject
+invalid/stale state (0.5 s); after the soft-start, a requested change of at
+least 0.1 rad must produce at least 0.01 rad of measured motion within 3 s.
+This checks initial motion per commanded joint, not accurate tracking of
+every later command; the weight blend can retain a steady tracking offset.
+Unresponsive arms stop the stream with an explicit robot-side diagnostic.
+The lab's 0.000 rad probe points to unaccepted commands. Booster's official
+motion-control compatibility table specifies firmware >= v1.4.0.7 for
+`UpperBodyCustomControl`; the installed v1.2.1.9-release predates it. The
+minimum is a robot firmware version, not the Python SDK version. Cite
+https://docs.booster.tech/docs/developer-guide/cpp/rpc/motion/#firmware-compatibility.
+Use the vendor's model-matched update, preserving calibration and configuration;
+the vendor upgrade guide requires physical support because motor force stops.
+Do not imply that a failed probe alone establishes a firmware defect. Disconnect fades
+from the last transmitted weight to zero; cleanup runs after startup errors
+too, and extra Ctrl+C presses cannot interrupt handback. No damping command.
+Watchdog thought experiment.
 
 ### Exercises and references (id `s10`)
 
@@ -318,9 +355,10 @@ blocks — the ONLY place code/commands/paths may appear:
    numbers + `tests/test_export_chain.py`, `test-in-sim --source webcam`,
    `test-in-real` / `--robot k1 --stand`).
 2. **File map (Python / assets)**: the full table — pyproject.toml,
-   setup_assets.py, both scene XMLs, robot.py, quat.py, ik.py, run_sim.py,
+   setup_assets.py, the K1 scene XML, robot.py, quat.py, ik.py, run_sim.py,
    trajectory.py, mapping.py, webxr/index.html, pico.py, webcam.py,
-   run_real.py, real_robot.py, booster.py, check_lesson.py, render_videos.py,
+   run_real.py, real_robot.py, booster.py, booster_commands.py,
+   booster_feedback.py, check_lesson.py, render_videos.py,
    export_chain.py, serve_web.py — each with a one-line job and a section
    link; closing sentence mentions `tests/` + `tests/test_webcam_bridge.py`.
 3. **File map (the in-page demos)**: mirror-principle paragraph
@@ -439,8 +477,8 @@ Lesson Rule sentence.
   `web/chains/{robot}_visual.json` + `{robot}_meshes.bin` (float32 verts +
   uint32 faces per unique mesh; arm parts stored relative to their chain
   joint frame; self-checked against MuJoCo ≤ 10⁻⁹ m), and
-  `web/js/robotview.js` gained `loadMeshes(robot)` — pages 03/04/05 now render
-  the real K1/T1 body re-posed every frame by the same chain FK, falling back
+  `web/js/robotview.js` gained `loadMeshes()` — pages 03/04/05 now render
+  the real K1 body re-posed every frame by the same chain FK, falling back
   to the teaching skeleton when the export is absent. Demo style target:
   php-parkour-consistent (real robot, static hosting, no local dependency).
 
@@ -460,3 +498,40 @@ Lesson Rule sentence.
   trajectory tracking fully in the browser — embedded in §7 and listed in the
   §11 and hub tables. Per-section specs in Part C are superseded where they
   mention code excerpts: replace each excerpt with one sentence of prose.
+- 2026-12-13 (first K1 hardware session): the driver now speaks both Booster
+  firmware generations — new firmware's `UpperBodyCustomControl` RPC, and on
+  old firmware (our K1 answers 400 to unknown RPCs, `GetMode` still works)
+  the arm-SDK per-motor `weight` blend on the same `rt/joint_ctrl` LowCmd
+  (vendor cap 0.5, ramped in with the 2 s soft-start, faded to zero on
+  disconnect). Takeover now also requires `GetMode` to report walking. §9's
+  closing paragraph explains the two generations.
+- 2026-12-13 (later, same session): `ChangeMode` hit RPC code 100 (1 s
+  timeout — first RPC after Init racing DDS discovery); the driver now
+  retries timed-out RPCs 5 × 1 s like the vendor's arm controller (timeouts
+  only; answered errors such as 400 still raise / trigger the weight
+  fallback). One parenthetical added to §9's takeover paragraph.
+- 2026-12-13 (hardware verdict): single-joint probe proved the lab K1's
+  firmware ignores rt/joint_ctrl entirely (0.000 rad in kWalking AND
+  kPrepare, PARALLEL/SERIAL × mode 0/0x0A, weight up to 1.0) — both takeover
+  mechanisms are unsupported on this vintage; a vendor firmware update is
+  required for arm access. §9's takeover paragraph gained the "silent 0 %"
+  parenthetical. The VR sending path was verified end-to-end the same day
+  (headset → USB websocket → clutch → IK) via a dry-run session.
+- 2026-12-13 (diagnostic correction): the earlier firmware-only verdict was
+  too strong. The app reports lab K1 firmware `v1.2.1.9-release`.
+  Read-only checks find fresh 22-motor state and a DDS reader on
+  `rt/joint_ctrl`, but information RPCs still return 400. Add measured initial
+  arm-response checks and DDS write-error handling, restrict fallback to 400,
+  and protect shutdown from repeated Ctrl+C. The physical movement fix still
+  needs compatible onboard arm control to be verified on the robot.
+- 2026-12-13 (onboard inspection): SSH confirmed the installed v1.2.1.9-release
+  and F1 mapped to ToDampingMode. The official API compatibility table gives
+  v1.4.0.7 as the minimum for UpperBodyCustomControl. §9 now states that exact
+  requirement and distinguishes robot firmware from the Python SDK version.
+
+- 2026-12-15 (K1-only cleanup, user directive): remove the second robot model,
+  scene, motor map, CLI selectors and browser dropdowns. `Robot()` uses K1;
+  setup-assets installs it, export-chain measures its chain and meshes, and
+  render-videos renders it directly. The real backend is `dryrun` or `k1`.
+  Update README, contributor rules, the appendix, and tests together. Keep
+  all real-robot safety gates and feedback/handback checks.

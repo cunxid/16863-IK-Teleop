@@ -12,8 +12,7 @@ wheels/
 MUJOCO_LOG.TXT
 
 # Robot model files downloaded by `uv run setup-assets` (not committed; see AGENTS.md)
-assets/booster_k1/
-assets/booster_t1/
+assets/booster_*/
 
 # Arm-kinematics JSON measured from those models by `uv run export-chain`
 # (derived from the downloads above, so it is not committed either)

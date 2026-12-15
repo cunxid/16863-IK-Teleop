@@ -1,40 +1,12 @@
-"""The robot: load the model, name its parts, own the targets.
+"""MuJoCo model → named K1 arms, measured hand poses and mocap targets.
 
-This is the only file that knows robot-specific strings (joint names, body
-names, home pose). Everything else talks to a ``Robot`` through poses and
-joint arrays, so each robot is described by exactly one ``RobotSpec``.
+The K1 specification below keeps model paths, vendor joint names and the
+home pose together. Its four-joint arms track position only. Keep the vendor's
+``aa`` prefixes: elbow_pitch rotates the forearm, while elbow_yaw bends it.
 
-Two robots are specced here, both from Booster Robotics' official MuJoCo
-models in github.com/BoosterRobotics/booster_assets (BSD-3-Clause;
-``uv run setup-assets`` downloads them):
-
-* the **Booster K1** (0.95 m, 19.7 kg; 22 joints: 2 head + 4 per arm +
-  6 per leg — no waist, no wrists, no hands), the default, and
-* the **Booster T1** (1.2 m, ~30 kg; 23 joints: the K1 layout plus a waist
-  yaw joint — same 4-DoF arms, no wrists, no hands).
-
-Facts that shaped these specs (all measured, see lesson §2 and §5):
-
-* **4-DoF arms** (both robots) ⇒ a full 6-D pose (position + orientation) is
-  out of the DoF budget, so ``track_orientation=False``: the IK tracks hand
-  *position* only.
-* **Names are copied verbatim**, including the vendor's odd ``aa`` prefixes —
-  and the two robots disagree about where those go: on the K1 the shoulder
-  and head joints carry them (``aaleft_shoulder_pitch_joint``), on the T1
-  only the head joints do (``aahead_yaw_joint`` but plain
-  ``left_shoulder_pitch_joint``). Never "fix" vendor names. Also, names can
-  lie about function: on BOTH robots, ``elbow_pitch`` is forearm *pronation*
-  (spins the forearm about its own axis — the hand point doesn't move at all)
-  and ``elbow_yaw`` is the actual elbow *bend*.
-* **No keyframe in either model**, and qpos=0 is a flying T-pose — so the
-  home pose (trunk height for feet-on-floor + relaxed arm angles) is authored
-  right here in the spec.
-
-One MuJoCo indexing trap worth learning early (lesson §2): a joint has TWO
-indices. For the K1, ``nq=29`` but ``nv=28``, because the floating base takes
-7 qpos slots (3 position + 4 quaternion) but only 6 velocity slots. Hence each
-arm stores both ``qpos_ids`` (joint angles) and ``dof_ids`` (jacobian
-columns) — mixing them up is the classic off-by-one bug in MuJoCo code.
+MuJoCo uses different indices for positions and velocities: the floating
+base has seven qpos entries but six velocity entries. Each arm therefore
+stores qpos_ids for joint angles and dof_ids for Jacobian columns (§2).
 """
 
 from __future__ import annotations
@@ -134,60 +106,6 @@ K1 = RobotSpec(
     ),
 )
 
-# Booster T1 — all numbers measured on booster_assets T1_23dof.xml. Same
-# layout as the K1 (4-DoF arms, elbow_pitch = pronation, elbow_yaw = bend,
-# no keyframe) with one extra waist yaw joint we leave at 0, and shoulder
-# joints WITHOUT the K1's 'aa' prefix (only the T1 head joints carry it).
-T1 = RobotSpec(
-    name="t1",
-    scene_file="booster_t1/scene_teleop.xml",
-    scene_template="scene_teleop_t1.xml",
-    vendor_dir="robots/T1",
-    model_file="T1_23dof.xml",
-    base_joint="world_joint",
-    home_base_height=0.687,  # feet exactly on the floor (measured)
-    # Same relaxed pose as the K1 — the sign conventions transfer verbatim
-    # (measured: palms land symmetric at x=+0.27 m, z=0.57 m).
-    home_joint_angles=(
-        ("left_shoulder_pitch_joint", -0.25),
-        ("left_shoulder_roll_joint", -1.40),
-        ("left_elbow_yaw_joint", -0.60),
-        ("right_shoulder_pitch_joint", -0.25),
-        ("right_shoulder_roll_joint", 1.40),
-        ("right_elbow_yaw_joint", 0.60),
-    ),
-    track_orientation=False,  # 4-DoF arms, like the K1: position-only tracking
-    arms=(
-        ArmSpec(
-            name="left",
-            joint_names=(
-                "left_shoulder_pitch_joint",  # no 'aa' prefix on the T1
-                "left_shoulder_roll_joint",
-                "left_elbow_pitch_joint",  # forearm pronation (nullspace joint)
-                "left_elbow_yaw_joint",  # the actual elbow bend
-            ),
-            ee_body="left_elbow_yaw_link",
-            ee_offset=(0.0, 0.216, 0.0),  # hand-cap sphere center (measured)
-            mocap_body="left_target",
-        ),
-        ArmSpec(
-            name="right",
-            joint_names=(
-                "right_shoulder_pitch_joint",
-                "right_shoulder_roll_joint",
-                "right_elbow_pitch_joint",
-                "right_elbow_yaw_joint",
-            ),
-            ee_body="right_elbow_yaw_link",
-            ee_offset=(0.0, -0.216, 0.0),  # mirrored: forearm runs along -y
-            mocap_body="right_target",
-        ),
-    ),
-)
-
-SPECS: dict[str, RobotSpec] = {"k1": K1, "t1": T1}
-
-
 @dataclass
 class Arm:
     """One arm with every name resolved to fast numeric indices."""
@@ -207,12 +125,13 @@ class Arm:
 class Robot:
     """MuJoCo model + data + resolved arms + the mocap targets."""
 
-    def __init__(self, spec: RobotSpec):
+    def __init__(self) -> None:
+        spec = K1
         path = spec.scene_path()
         if not path.exists():
             raise FileNotFoundError(
                 f"robot model not found: {path}\n"
-                f"Download it first:  uv run setup-assets --robot {spec.name}"
+                "Download it first:  uv run setup-assets"
             )
         self.spec = spec
         self.model = mujoco.MjModel.from_xml_path(str(path))
@@ -241,7 +160,7 @@ class Robot:
     def reset(self) -> None:
         """Authored home pose, then park each target exactly on its hand.
 
-        Neither Booster model ships a keyframe, so "home" is built by hand: default
+        The K1 model does not ship a keyframe, so "home" is built by hand: default
         state, base lowered until the feet touch the floor, then the authored
         joint angles (everything unnamed stays 0 — the legs are straight).
         """
